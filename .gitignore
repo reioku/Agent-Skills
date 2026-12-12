@@ -16,7 +16,17 @@ Thumbs.db
 # 密钥/扫描结果兜底,别误提交
 .env
 .env.*
-*.key
 *.pem
-secrets*
 *.log
+
+# 私钥:只忽略明确的私钥形态,避免 *.key 误伤将来的公钥示例/签名密钥说明
+*.private.key
+*.private-key.pem
+id_rsa
+id_ed25519
+id_ecdsa
+*_rsa
+*_ed25519
+*_ecdsa
+secrets.*
+secrets/
