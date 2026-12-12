@@ -12,11 +12,13 @@ PYTHON="${PYTHON_BIN:-python3}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 GEN="$HERE/gen_report.py"
 
-# Git Bash 的 /d/ 路径 Python 不认,转成 D:\ 形式
+# Git Bash 的 /x/ 路径 Python 不认,转成 X:\ 形式(支持任意盘符)
 to_win() {
   local p="$1"
-  if [[ "$p" == /d/* ]]; then
-    echo "D:\\${p#/d/}" | tr '/' '\\'
+  if [[ "$p" =~ ^/([a-zA-Z])/(.*)$ ]]; then
+    local drive="${BASH_REMATCH[1]}"
+    local rest="${BASH_REMATCH[2]}"
+    echo "${drive^^}:\\${rest}" | tr '/' '\\'
   else
     echo "$p"
   fi

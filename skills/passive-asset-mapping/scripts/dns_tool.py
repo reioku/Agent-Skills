@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """通用 DNS 查询工具：把 dns_parse / subdomain_scan / dns_baseline / dns_full 合并为一个接受域名参数的工具。
 
@@ -19,9 +19,12 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-# 域名/IP 统一白名单:字母数字点连字符冒号斜杠,不允许以 - 开头
-# (以 - 开头会被 nslookup 当作选项,例如 "-type=ns")。
-TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:/]{0,252}$")
+# 域名与 IP 分开校验,收紧字符类:
+# - 域名:字母数字点连字符,不允许以 - 开头(否则被 nslookup 当选项),长度 ≤253
+# - IPv4:四段 0-255;IPv6:十六进制/冒号
+DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+IPV6_RE = re.compile(r"^[0-9A-Fa-f:]+$")
 
 IP_RE = re.compile(
     r"^\s*(?:Address(?:es)?:\s*)?"
@@ -68,8 +71,16 @@ def decode_output(raw):
 
 def check_target(value):
     """校验域名/IP,拒绝以连字符开头的参数注入(如 -type=ns)。"""
-    if not TARGET_RE.match(value or ""):
-        print("[错误] 非法名称/IP(只允许字母数字点连字符冒号斜杠,且不以 - 开头): %r" % value,
+    if not value or len(value) > 253:
+        ok = False
+    elif IPV4_RE.match(value):
+        ok = all(0 <= int(p) <= 255 for p in value.split("."))
+    elif ":" in value:
+        ok = bool(IPV6_RE.match(value))
+    else:
+        ok = bool(DOMAIN_RE.match(value))
+    if not ok:
+        print("[错误] 非法域名/IP(字母数字点连字符,或合法 IPv4/IPv6;不以 - 开头): %r" % value,
               file=sys.stderr)
         return False
     return True

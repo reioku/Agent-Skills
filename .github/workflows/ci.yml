@@ -31,19 +31,13 @@ jobs:
           node-version: "20"
 
       - name: Python 语法
-        run: |
-          set -e
-          for f in $(git ls-files '*.py'); do python -m py_compile "$f"; done
+        run: git ls-files -z '*.py' | xargs -0 -r python -m py_compile
 
       - name: Node 语法
-        run: |
-          set -e
-          for f in $(git ls-files '*.mjs'); do node --check "$f"; done
+        run: git ls-files -z '*.mjs' | xargs -0 -r -n1 node --check
 
       - name: Shell 语法
-        run: |
-          set -e
-          for f in $(git ls-files '*.sh'); do bash -n "$f"; done
+        run: git ls-files -z '*.sh' | xargs -0 -r -n1 bash -n
 
       - name: SKILL.md frontmatter 校验
         run: python3 tests/lint_frontmatter.py

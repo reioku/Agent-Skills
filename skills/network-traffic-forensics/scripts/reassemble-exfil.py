@@ -10,6 +10,7 @@ Usage:
 """
 
 import argparse
+import base64
 import hashlib
 import os
 import re
@@ -42,12 +43,12 @@ def decode_chain(buf):
                 tries.append(("hex", bytes.fromhex(compact)))
             if len(compact) > 8 and len(compact) % 4 == 0 and B64_RE.match(compact):
                 try:
-                    tries.append(("base64", __import__("base64").b64decode(compact, validate=True)))
+                    tries.append(("base64", base64.b64decode(compact, validate=True)))
                 except Exception:
                     pass
             if len(compact) > 8 and len(compact) % 4 == 0 and B64URL_RE.match(compact):
                 try:
-                    tries.append(("base64url", __import__("base64").urlsafe_b64decode(compact)))
+                    tries.append(("base64url", base64.urlsafe_b64decode(compact)))
                 except Exception:
                     pass
             for kind, decoded in tries:
