@@ -28,6 +28,25 @@ note_failure() {
   echo "[失败] $1" >&2
 }
 
+# timeout 不是 POSIX 工具,macOS 默认没有(coreutils 里的 gtimeout 才等价)。
+# 检测不到就用 perl 的 alarm 实现等价的硬超时,避免步骤在 macOS 上直接失败。
+if command -v timeout >/dev/null 2>&1; then
+  _HAVE_TIMEOUT=1
+elif command -v perl >/dev/null 2>&1; then
+  _HAVE_TIMEOUT=2
+else
+  _HAVE_TIMEOUT=0
+fi
+run_timeout() {
+  # 用法: run_timeout <秒数> <命令...>
+  local _sec="$1"; shift
+  case "$_HAVE_TIMEOUT" in
+    1) timeout "$_sec" "$@" ;;
+    2) perl -e 'alarm shift; exec @ARGV' "$_sec" "$@" ;;
+    *) "$@" ;;   # 无 timeout 无 perl:退化为直接执行,不做超时(仍可跑通)
+  esac
+}
+
 DOMAIN="${1:-}"
 if [ -z "$DOMAIN" ]; then
   echo "用法: bash recon.sh <主域名> [备用域名...]"
@@ -77,11 +96,9 @@ ROOT="${RECON_ROOT:-$PWD/recon}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DNS_TOOL="${DNS_TOOL:-$HERE/dns_tool.py}"
 
-# 只有给了完整路径时才往 PATH 里插目录;否则 dirname "shodan" = "." 会把当前目录塞进 PATH,
-# 后续调用的 python/sh 就可能被同目录下的同名文件劫持。
-case "$SHODAN" in
-  */*) export PATH="$(dirname "$SHODAN"):$PATH" ;;
-esac
+# 不往 PATH 里插目录:脚本里调用 shodan/python 都用完整引用("$SHODAN"/"$PYTHON"),
+# 不需要前置 PATH;否则 dirname "$SHODAN" 会被塞进 PATH,后续裸调用(grep/awk/python3)
+# 可能被该目录下的同名文件劫持,与"所有二进制用 which/完整路径"的设计相悖。
 
 OUT="$ROOT/$DOMAIN"
 
@@ -127,7 +144,7 @@ fi
 if [ -n "$SHODAN" ]; then
   echo "===== [1/8] Shodan 资产规模 ====="
   # 保留 shodan 的 stderr 到文件,失败时能定位原因(额度/权限/网络),而不是静默变空。
-  if timeout 30 "$SHODAN" domain "$DOMAIN" >dns_shodan.txt 2>dns_shodan.err; then
+  if run_timeout 30 "$SHODAN" domain "$DOMAIN" >dns_shodan.txt 2>dns_shodan.err; then
     cat dns_shodan.txt
   else
     note_failure "shodan domain (见 dns_shodan.err)"
@@ -137,7 +154,7 @@ if [ -n "$SHODAN" ]; then
   : > counts.txt
   for q in "hostname:*.$DOMAIN" "$DOMAIN"; do
     printf '%-42s -> ' "$q"
-    if timeout 20 "$SHODAN" count "$q" 2>/dev/null >.count.tmp; then
+    if run_timeout 20 "$SHODAN" count "$q" 2>/dev/null >.count.tmp; then
       tr -d '\r\n' < .count.tmp
     else
       printf '调用失败'
@@ -153,22 +170,22 @@ if [ -n "$SHODAN" ]; then
   # ---------- 2. 分布统计 ----------
   echo "===== [2/8] 端口/产品/组织分布 ====="
   Q="hostname:*.$DOMAIN"
-  timeout 30 "$SHODAN" stats --facets port:20 "$Q" >facets_port.txt 2>facets_port.err \
+  run_timeout 30 "$SHODAN" stats --facets port:20 "$Q" >facets_port.txt 2>facets_port.err \
     || note_failure "shodan stats port (见 facets_port.err)"
   cat facets_port.txt
   echo "---"
-  timeout 30 "$SHODAN" stats --facets product:20 "$Q" >facets_product.txt 2>facets_product.err \
+  run_timeout 30 "$SHODAN" stats --facets product:20 "$Q" >facets_product.txt 2>facets_product.err \
     || note_failure "shodan stats product (见 facets_product.err)"
   cat facets_product.txt
   echo "---"
-  timeout 30 "$SHODAN" stats --facets org:10,country:10,os:10 "$Q" >facets_misc.txt 2>facets_misc.err \
+  run_timeout 30 "$SHODAN" stats --facets org:10,country:10,os:10 "$Q" >facets_misc.txt 2>facets_misc.err \
     || note_failure "shodan stats misc (见 facets_misc.err)"
   cat facets_misc.txt
   echo
 
   # ---------- 3. 主机清单 ----------
   echo "===== [3/8] 主机清单 ====="
-  timeout 40 "$SHODAN" search \
+  run_timeout 40 "$SHODAN" search \
     --fields ip_str,hostnames,port,os,product,http.title,timestamp \
     --limit 100 "$Q" >hosts_raw.txt 2>hosts_raw.err \
     || note_failure "shodan search (见 hosts_raw.err)"
@@ -184,7 +201,7 @@ if [ -n "$SHODAN" ]; then
     while IFS= read -r ip; do
       [ -z "$ip" ] && continue
       printf '  画像 %-18s ... ' "$ip"
-      if timeout 25 "$SHODAN" host "$ip" > "hosts/$ip.txt" 2>/dev/null && [ -s "hosts/$ip.txt" ]; then
+      if run_timeout 25 "$SHODAN" host "$ip" > "hosts/$ip.txt" 2>/dev/null && [ -s "hosts/$ip.txt" ]; then
         echo "OK"
       else
         echo "空/失败"
@@ -247,7 +264,12 @@ echo
 # ---------- 7. 反向解析 ----------
 echo "===== [7/8] PTR 反向解析 ====="
 if [ -s ip_list.txt ]; then
-  mapfile -t IPS < ip_list.txt
+  # mapfile 是 bash 4 内建,macOS 自带 bash 3.2 没有;改用 POSIX 兼容的 read 循环,
+  # 避免在 set -u 下因数组未定义而中途退出。
+  IPS=()
+  while IFS= read -r _ip; do
+    [ -n "$_ip" ] && IPS+=("$_ip")
+  done < ip_list.txt
   if "$PYTHON" "$DNS_TOOL" ptr "${IPS[@]}" >reverse.txt 2>reverse.err; then
     cat reverse.txt
   else

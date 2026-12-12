@@ -11,6 +11,7 @@ description: |
   port scanning against a target, penetration testing, or any operation that sends packets to
   the target (those need written authorization); not for network traffic capture analysis
   (that is network-traffic-forensics); not for website/app traffic analytics (PV/UV/埋点).
+compatibility: Requires bash 4+ (or POSIX sh with perl for timeouts), Python 3.8+, curl; Shodan CLI optional (set SHODAN_BIN). recon.sh 已在 macOS 兼容(mapfile/timeout 有降级)。
 metadata:
   version: 1.0.2
 ---

@@ -4,3 +4,8 @@
 *.py text eol=lf
 *.mjs text eol=lf
 *.md text eol=lf
+
+# 抓包与二进制产物:绝不转换行,防止 force-add 时被 CRLF 转换毁掉
+*.pcap binary
+*.pcapng binary
+*.bin binary

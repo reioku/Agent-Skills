@@ -11,7 +11,9 @@ Shodan CLI 是 Python 包。装进系统环境会污染依赖,新版 Python 的 
 # 1. 建独立 venv(路径随你,别放进仓库目录)
 python -m venv "$HOME/.venvs/shodan"
 "$HOME/.venvs/shodan/Scripts/python.exe" -m pip install --upgrade pip -q
-"$HOME/.venvs/shodan/Scripts/python.exe" -m pip install shodan -q
+# shodan 也钉版本:与"action 钉 SHA"同一供应链原则,浮动安装等于把供应链放最松。
+# 升级前先审阅该版本的变更(见下方「升级 Shodan」)。
+"$HOME/.venvs/shodan/Scripts/python.exe" -m pip install "shodan==1.31.0" -q
 
 # 2. 补 pkg_resources(Shodan 启动脚本依赖 pkg_resources)
 "$HOME/.venvs/shodan/Scripts/python.exe" -m pip install -q "setuptools==80.9.0"

@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 function parseArgs(argv) {
   const args = { keyLength: null, printKey: false, maxLength: 64 };
@@ -41,6 +42,18 @@ function printableRatio(buf) {
 
 function preview(buf) {
   return buf.toString("latin1").replace(/[^\x20-\x7e\r\n\t]/g, ".").slice(0, 240);
+}
+
+function assertOutsideRepo(target) {
+  // 拒绝把解密产物写到 skill 仓库内部,防止明文凭据被 git add 误提交。
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.resolve(here, "..", "..", "..");
+  const rel = path.relative(root, path.resolve(target));
+  if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+    console.error("拒绝:输出不能落在 skill 仓库内部: " + target);
+    console.error("解密产物是明文凭据,必须放仓库之外,避免误提交进 git 历史。");
+    process.exit(3);
+  }
 }
 
 function xorWithKey(buf, key) {
@@ -115,6 +128,7 @@ console.log("cipherBytes=" + cipher.length + " printableRatio=" + printableRatio
 console.log("sha256=" + crypto.createHash("sha256").update(decrypted).digest("hex"));
 console.log("preview: " + preview(decrypted).replace(/\n/g, " "));
 if (args.out) {
+  assertOutsideRepo(args.out);
   fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
   fs.writeFileSync(args.out, decrypted);
   console.log("out=" + args.out);

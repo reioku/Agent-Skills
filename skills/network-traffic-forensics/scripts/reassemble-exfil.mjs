@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 function parseArgs(argv) {
   const args = { sort: "asc", decodeChain: false, keepEmpty: false, separator: "" };
@@ -90,6 +91,19 @@ function preview(buf) {
   return s.slice(0, 240);
 }
 
+function assertOutsideRepo(target) {
+  // 拒绝把重组/解码产物写到 skill 仓库内部,防止明文载荷被 git add 误提交。
+  // .mjs 是 ES module,没有 __dirname,用 import.meta.url 推导脚本所在目录。
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.resolve(here, "..", "..", "..");
+  const rel = path.relative(root, path.resolve(target));
+  if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+    console.error("拒绝:输出不能落在 skill 仓库内部: " + target);
+    console.error("取证产物是明文凭据/载荷,必须放仓库之外,避免误提交进 git 历史。");
+    process.exit(3);
+  }
+}
+
 function printableRatio(buf) {
   if (buf.length === 0) return 0;
   let ok = 0;
@@ -161,6 +175,7 @@ if (args.separator && pieces.length > 1) {
   joined = Buffer.concat(parts);
 }
 const outPath = args.out || "exfil.bin";
+assertOutsideRepo(outPath);
 fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
 fs.writeFileSync(outPath, joined);
 const sha = crypto.createHash("sha256").update(joined).digest("hex");
@@ -175,6 +190,7 @@ if (args.decodeChain) {
     console.log("[depth " + c.depth + "] " + c.label + " bytes=" + c.data.length + " printableRatio=" + printableRatio(c.data).toFixed(3));
     console.log("  " + preview(c.data).replace(/\n/g, " "));
     if (args.decodeOut && (!args.pick || c.label === args.pick)) {
+      assertOutsideRepo(args.decodeOut);
       fs.mkdirSync(args.decodeOut, { recursive: true });
       const fp = path.join(args.decodeOut, c.label.replace(/[^A-Za-z0-9_.-]/g, "_") + ".bin");
       fs.writeFileSync(fp, c.data);

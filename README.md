@@ -71,7 +71,7 @@ agent-skills/                      ← 仓库根
 ```bash
 git add skills/<skill-name>
 git commit -m "feat: add <skill-name> skill"
-git tag v1.1.0        # 新增 skill 属于次版本号,按需调整
+git tag v1.2.0        # 新增 skill 属于次版本号,按需调整;git tag 是版本真源
 git push -u origin main --tags
 ```
 
@@ -121,7 +121,7 @@ cmd /c "mklink /J %USERPROFILE%\.minimax\skills\passive-asset-mapping  <repo>\sk
 ## 打包一份可移植副本(拷到云电脑)
 
 ```powershell
-Compress-Archive -Path "skills\network-traffic-forensics" -DestinationPath "$env:TEMP\network-traffic-forensics-v1.1.0.zip" -Force
+Compress-Archive -Path "skills\network-traffic-forensics" -DestinationPath "$env:TEMP\network-traffic-forensics-v1.1.1.zip" -Force
 ```
 
 zip 不入库(`.gitignore` 已排除 `*.zip`),需要时现打,避免仓库里堆二进制。
