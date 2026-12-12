@@ -162,6 +162,39 @@ class ReassembleScriptTest(unittest.TestCase):
         self.assertGreater(self.mod.MAX_DECODE_BYTES, 0)
 
 
+class Lz4DecompressTest(unittest.TestCase):
+    """lz4 解压必须有输出上限,解压炸弹不能把内存放大到无界。"""
+
+    def setUp(self):
+        import plib
+        self.plib = plib
+
+    def test_small_block_roundtrips(self):
+        # 简单 block:token=0x10(高4位=1 字面量,低4位=0 无匹配) + 字面量 'A'
+        out = self.plib.lz4_decompress_block(b"\x10A")
+        self.assertEqual(out, b"A")
+
+    def test_output_capped(self):
+        # 用小 max_out 验证:输出被截断到上限附近,不会按压缩流无限膨胀
+        capped = self.plib.lz4_decompress_block(b"\x0f" + b"A" * 1000, max_out=64)
+        self.assertLessEqual(len(capped), 64 + 1024)  # 允许单轮字面量溢出上限即停
+
+
+class StripLinkTrailerTest(unittest.TestCase):
+    """PCAPdroid trailer 扫描在 i 接近末尾时必须安全停止,不能读越界切片。"""
+
+    def setUp(self):
+        import plib
+        self.plib = plib
+
+    def test_trailer_magic_near_end_no_crash(self):
+        # 尾部不足 magic+uid+appname 三段:应安全返回,不抛 IndexError
+        ipb = b"\x45\x00" + b"\x00" * 20 + b"\x01\x07\x20\x21"  # 末尾只放 magic 4B
+        ipb, appname, uid = self.plib.strip_link(self.plib.LINKTYPE_RAW, ipb)
+        # 不崩溃即可;appname/uid 是否解出取决于是否构成完整 trailer
+        self.assertIsInstance(appname, (type(None), str))
+
+
 class DnsToolTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

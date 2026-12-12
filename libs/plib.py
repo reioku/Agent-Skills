@@ -91,9 +91,13 @@ def strip_link(linktype, pkt):
         return b"", None, None
 
     # PCAPdroid extensions：尾部 magic(4) + uid(4) + appname(20)，其后是 4B FCS
+    # 扫描时对每个 i 都先确认 magic+uid+appname 三段完整落在 tail 内再解包，
+    # 避免 i 接近末尾时切片静默截断、读到不完整的 appname。
     tail = ipb[-64:]
     for i in range(4, max(4, len(tail) - 32)):
-        if len(tail) >= i + 4 and struct.unpack("<I", tail[i:i + 4])[0] == TRAILER_MAGIC:
+        if len(tail) < i + 28:
+            break
+        if struct.unpack("<I", tail[i:i + 4])[0] == TRAILER_MAGIC:
             uid = struct.unpack("<i", tail[i + 4:i + 8])[0]
             appname = tail[i + 8:i + 28].split(b"\x00")[0].decode("utf-8", "replace")
             ipb = ipb[:len(ipb) - len(tail) + i]
@@ -430,9 +434,16 @@ def http_bodies_from_flow(fl):
 
 
 # --------------------------------------------------------------- lz4 / protobuf / SLS
-def lz4_decompress_block(src):
+MAX_LZ4_OUT = 64 * 1024 * 1024  # 解压输出上限:与其它解析上限对齐,防解压炸弹
+
+
+def lz4_decompress_block(src, max_out=MAX_LZ4_OUT):
     """LZ4 block 解压（自实现，沙箱无 lz4 模块）。
-    token 高 4 位 = 字面量长度，低 4 位 = 匹配长度（+4 最小匹配）。"""
+    token 高 4 位 = 字面量长度，低 4 位 = 匹配长度（+4 最小匹配）。
+
+    解压比无界:一个构造的压缩块可展开成巨大 buffer。超过 max_out 即截断返回,
+    与 read_pcap / reasm / decode_chain 的资源上限保持一致,防止 OOM。
+    """
     out = bytearray()
     i = 0
     n = len(src)
@@ -451,6 +462,8 @@ def lz4_decompress_block(src):
                     break
         out += src[i:i + lit]
         i += lit
+        if len(out) > max_out:
+            break
         if i + 2 > n:
             break
         offset = src[i] | (src[i + 1] << 8)
@@ -473,6 +486,8 @@ def lz4_decompress_block(src):
             break
         for k in range(mlen):
             out.append(out[start + k])
+            if len(out) > max_out:
+                break
     return bytes(out)
 
 
