@@ -1,9 +1,23 @@
-# agent-skills
+# Agent-Skills
 
-安全分析相关的 Agent Skill 集合,以及配套的零依赖代码资产。
-目前含两个 skill:抓包取证(`network-traffic-forensics`)、被动资产测绘(`passive-asset-mapping`)。
+[![CI](https://github.com/reioku/Agent-Skills/actions/workflows/ci.yml/badge.svg)](https://github.com/reioku/Agent-Skills/actions/workflows/ci.yml)
+[![CodeQL](https://img.shields.io/badge/CodeQL-enabled-success)](https://github.com/reioku/Agent-Skills/security/code-scanning)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/reioku/Agent-Skills/blob/main/LICENSE)
+
+安全分析与取证场景的 **Agent Skill** 集合:抓包取证(`network-traffic-forensics`)与被动资产测绘(`passive-asset-mapping`),附零依赖(纯标准库)的解析代码资产。
+
+A collection of **Agent Skills** for security analysis and forensics: network traffic forensics (`network-traffic-forensics`) and passive asset mapping (`passive-asset-mapping`), with zero-dependency (stdlib-only) parsing libraries.
+
+> **定位 / What it is** — 把"怎么分析流量 / 怎么摸清资产面"固化成可复用的 skill,而不是每次从零写命令。每个 skill 自带流程、可证伪判据与确定性脚本,Python/Node 双实现逐字节一致。
+> Turns "how to analyze traffic / map an asset surface" into reusable skills — each with a procedure, falsifiable criteria, and deterministic scripts; the Python/Node implementations produce byte-identical output.
+
+**为什么可信 / Why trust it**:
+- 零第三方运行时依赖,攻击面最小;供应链安全到位(action 钉 SHA、最小权限)。 / Zero runtime dependencies; supply-chain hardened (pinned action SHAs, least-privilege CI).
+- 每个脚本带资源上限与输入白名单,防畸形输入 OOM 与注入。 / Every script enforces resource caps and input allowlists against malformed input.
+- 35+ 单元测试 + 双实现逐字节一致(CI 强制校验)。 / 35+ unit tests plus byte-identical dual implementations, enforced in CI.
 
 仓库根目录与远端 `reioku/Agent-Skills` 一一对应;下文相对路径一律以仓库根为起点,不含本机绝对路径。
+The repository root maps 1:1 to the remote `reioku/Agent-Skills`; relative paths below start from the repo root.
 
 ## 目录结构
 
