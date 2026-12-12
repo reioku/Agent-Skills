@@ -11,7 +11,6 @@ description: |
   port scanning against a target, penetration testing, or any operation that sends packets to
   the target (those need written authorization); not for network traffic capture analysis
   (that is network-traffic-forensics); not for website/app traffic analytics (PV/UV/埋点).
-license: MIT
 metadata:
   version: 1.0.0
 ---

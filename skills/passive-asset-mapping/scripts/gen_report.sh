@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # gen_report.sh — 报告生成包装器
 # 用法: bash gen_report.sh <域名> [输出目录]
-# 配置: PYTHON_BIN (默认 python3), RECON_ROOT (默认脚本上两级/recon)
+# 配置: PYTHON_BIN (默认 python3), RECON_ROOT (默认 ~/.recon,不放仓库内)
 DOMAIN="${1:-}"
 if [ -z "$DOMAIN" ]; then
   echo "用法: bash gen_report.sh <域名> [输出目录]"

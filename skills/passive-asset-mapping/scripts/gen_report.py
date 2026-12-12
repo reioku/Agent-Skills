@@ -5,8 +5,9 @@
 用法: python3 gen_report.py <域名> [输出目录]
 
 输出目录:显式传入则用之;否则取 $RECON_ROOT/<域名>;
-$RECON_ROOT 未设置时取「本 skill 目录的上两级/recon」(<repo>/recon/<域名>)。
-请把输出目录放在仓库之外,recon/ 下是第三方资产数据,误提交等于泄露。
+$RECON_ROOT 未设置时取 ~/.recon/<域名>。**绝不默认落到仓库内**,
+因为 recon/ 下是第三方资产数据,误提交等于泄露。
+显式传入的输出目录同样会被校验,拒绝指向仓库内部。
 
 读取以下文件(存在则解析,不存在则跳过并标注):
   counts.txt, dns_shodan.txt, facets_port.txt, facets_product.txt, facets_misc.txt,
@@ -32,10 +33,22 @@ if not DOMAIN_RE.match(DOMAIN) or "/" in DOMAIN or "\\" in DOMAIN:
     print("域名不合法: " + DOMAIN)
     sys.exit(2)
 
-_DEFAULT_ROOT = os.environ.get("RECON_ROOT") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "recon"
+_DEFAULT_ROOT = os.environ.get("RECON_ROOT") or os.path.expanduser("~/.recon")
+OUT = os.path.normpath(
+    sys.argv[2] if len(sys.argv) > 2 else os.path.join(_DEFAULT_ROOT, DOMAIN)
 )
-OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.normpath(os.path.join(_DEFAULT_ROOT, DOMAIN))
+
+# 显式输出目录也必须校验:规范化后拒绝任何指向仓库内部的路径,
+# 防止第三方资产数据被 git add 误提交。
+_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+try:
+    _inside_repo = os.path.commonpath([OUT, _REPO_ROOT]) == _REPO_ROOT
+except ValueError:  # Windows 上 OUT 与仓库在不同盘符
+    _inside_repo = False
+if _inside_repo:
+    print("拒绝:输出目录不能位于 skill 仓库内部: " + OUT)
+    print("第三方资产数据必须放仓库之外,避免误提交。")
+    sys.exit(3)
 
 if not os.path.isdir(OUT):
     print("输出目录不存在: " + OUT)

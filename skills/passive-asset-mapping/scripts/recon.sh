@@ -6,14 +6,26 @@
 # 配置(环境变量,均有默认值):
 #   SHODAN_BIN   shodan 可执行路径   默认 shodan(走 PATH)
 #   PYTHON_BIN   Python 路径         默认 python3
-#   RECON_ROOT   输出根目录          默认 ./recon
+#   RECON_ROOT   输出根目录          默认 ~/.recon(**不放仓库内**)
 #                **别把输出目录指到仓库内**:recon/ 下是第三方目标的资产数据,误提交等于泄露
 #   DNS_TOOL     dns_tool.py 路径    默认本脚本同目录
 #
 # 边界:只查 Shodan 索引 / DNS 解析 / 证书日志,不连目标服务器、不做 TCP/UDP 探测、不验证漏洞。
-#       DNS 子域字典查询与逐子域解析属主动 DNS 查询,须在授权范围内运行(见仓库 SECURITY.md)。
+#       DNS 子域名字典查询与逐子域解析属主动 DNS 查询,须在授权范围内运行(见仓库 SECURITY.md)。
 
-set -u
+# pipefail:让 `cmd | tee` 里 cmd 的失败不再被 tee 的 exit 0 吞掉。
+# 不启用 -e:无结果(grep 空、shodan 零命中)是合法结果,不能让脚本直接中断;
+# 改为显式记录每个失败步骤,收尾统一判定并以非零码退出。
+set -uo pipefail
+
+FAILED=0
+FAILED_STEPS=()
+note_failure() {
+  FAILED=$((FAILED + 1))
+  FAILED_STEPS+=("$1")
+  echo "[失败] $1" >&2
+}
+
 DOMAIN="${1:-}"
 if [ -z "$DOMAIN" ]; then
   echo "用法: bash recon.sh <主域名> [备用域名...]"
@@ -48,7 +60,7 @@ fi
 
 SHODAN="${SHODAN_BIN:-shodan}"
 PYTHON="${PYTHON_BIN:-python3}"
-ROOT="${RECON_ROOT:-./recon}"
+ROOT="${RECON_ROOT:-$HOME/.recon}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DNS_TOOL="${DNS_TOOL:-$HERE/dns_tool.py}"
 
@@ -59,7 +71,7 @@ case "$SHODAN" in
 esac
 
 OUT="$ROOT/$DOMAIN"
-mkdir -p "$OUT/hosts"
+mkdir -p "$OUT/hosts" || { echo "[错误] 无法创建输出目录: $OUT" >&2; exit 1; }
 cd "$OUT" || exit 1
 
 EXTRA_LABEL="无"
@@ -84,33 +96,53 @@ fi
 # ---------- 1. Shodan 资产规模 ----------
 if [ -n "$SHODAN" ]; then
   echo "===== [1/8] Shodan 资产规模 ====="
-  {
-    echo "### shodan domain $DOMAIN"
-    timeout 30 "$SHODAN" domain "$DOMAIN" 2>/dev/null
-  } | tee dns_shodan.txt
+  # 保留 shodan 的 stderr 到文件,失败时能定位原因(额度/权限/网络),而不是静默变空。
+  if timeout 30 "$SHODAN" domain "$DOMAIN" >dns_shodan.txt 2>dns_shodan.err; then
+    cat dns_shodan.txt
+  else
+    note_failure "shodan domain (见 dns_shodan.err)"
+    echo "  (无输出,原因见 dns_shodan.err)"
+  fi
   echo
+  : > counts.txt
   for q in "hostname:*.$DOMAIN" "$DOMAIN"; do
     printf '%-42s -> ' "$q"
-    timeout 20 "$SHODAN" count "$q" 2>/dev/null | tr -d '\r\n'
+    if timeout 20 "$SHODAN" count "$q" 2>/dev/null >.count.tmp; then
+      tr -d '\r\n' < .count.tmp
+    else
+      printf '调用失败'
+      note_failure "shodan count ($q)"
+    fi
     echo
-  done | tee counts.txt
-  echo
+    printf '%-42s -> ' "$q" >> counts.txt
+    cat .count.tmp >> counts.txt 2>/dev/null
+    printf '\n' >> counts.txt
+  done
+  rm -f .count.tmp
 
   # ---------- 2. 分布统计 ----------
   echo "===== [2/8] 端口/产品/组织分布 ====="
   Q="hostname:*.$DOMAIN"
-  timeout 30 "$SHODAN" stats --facets port:20 "$Q" 2>/dev/null | tee facets_port.txt
+  timeout 30 "$SHODAN" stats --facets port:20 "$Q" >facets_port.txt 2>facets_port.err \
+    || note_failure "shodan stats port (见 facets_port.err)"
+  cat facets_port.txt
   echo "---"
-  timeout 30 "$SHODAN" stats --facets product:20 "$Q" 2>/dev/null | tee facets_product.txt
+  timeout 30 "$SHODAN" stats --facets product:20 "$Q" >facets_product.txt 2>facets_product.err \
+    || note_failure "shodan stats product (见 facets_product.err)"
+  cat facets_product.txt
   echo "---"
-  timeout 30 "$SHODAN" stats --facets org:10,country:10,os:10 "$Q" 2>/dev/null | tee facets_misc.txt
+  timeout 30 "$SHODAN" stats --facets org:10,country:10,os:10 "$Q" >facets_misc.txt 2>facets_misc.err \
+    || note_failure "shodan stats misc (见 facets_misc.err)"
+  cat facets_misc.txt
   echo
 
   # ---------- 3. 主机清单 ----------
   echo "===== [3/8] 主机清单 ====="
   timeout 40 "$SHODAN" search \
     --fields ip_str,hostnames,port,os,product,http.title,timestamp \
-    --limit 100 "$Q" 2>/dev/null | tee hosts_raw.txt
+    --limit 100 "$Q" >hosts_raw.txt 2>hosts_raw.err \
+    || note_failure "shodan search (见 hosts_raw.err)"
+  cat hosts_raw.txt
   echo
 
   # ---------- 4. 逐台画像 ----------
@@ -120,8 +152,12 @@ if [ -n "$SHODAN" ]; then
     while IFS= read -r ip; do
       [ -z "$ip" ] && continue
       printf '  画像 %-18s ... ' "$ip"
-      timeout 25 "$SHODAN" host "$ip" > "hosts/$ip.txt" 2>/dev/null
-      if [ -s "hosts/$ip.txt" ]; then echo "OK"; else echo "空"; fi
+      if timeout 25 "$SHODAN" host "$ip" > "hosts/$ip.txt" 2>/dev/null && [ -s "hosts/$ip.txt" ]; then
+        echo "OK"
+      else
+        echo "空/失败"
+        note_failure "shodan host $ip"
+      fi
     done < ip_list.txt
   else
     echo "  (Shodan 无 IPv4 索引,跳过)"
@@ -129,6 +165,7 @@ if [ -n "$SHODAN" ]; then
   echo
 else
   echo "===== [1-4/8] 跳过 Shodan 步骤(未找到 CLI) ====="
+  note_failure "Shodan CLI 不可用,步骤 1-4 未执行(不能据此判断零索引)"
   : > counts.txt
   : > hosts_raw.txt
   : > ip_list.txt
@@ -137,20 +174,40 @@ fi
 
 # ---------- 5. DNS 子域解析(主动 DNS 查询) ----------
 echo "===== [5/8] DNS 子域解析 ====="
-"$PYTHON" "$DNS_TOOL" resolve "$DOMAIN" | tee subdomains.txt
+if "$PYTHON" "$DNS_TOOL" resolve "$DOMAIN" >subdomains.txt 2>subdomains.err; then
+  cat subdomains.txt
+else
+  note_failure "DNS resolve (见 subdomains.err)"; cat subdomains.err >&2
+fi
 echo "--- 字典查询 ---"
-"$PYTHON" "$DNS_TOOL" scan "$DOMAIN" | tee subdomains_extended.txt
+if "$PYTHON" "$DNS_TOOL" scan "$DOMAIN" >subdomains_extended.txt 2>subdomains_extended.err; then
+  cat subdomains_extended.txt
+else
+  note_failure "DNS scan (见 subdomains_extended.err)"; cat subdomains_extended.err >&2
+fi
 echo
 
 # ---------- 6. 域级基线 ----------
 echo "===== [6/8] 域级 DNS 基线 ====="
-"$PYTHON" "$DNS_TOOL" baseline "$DOMAIN" | tee dns_baseline.txt
+if "$PYTHON" "$DNS_TOOL" baseline "$DOMAIN" >dns_baseline.txt 2>dns_baseline.err; then
+  cat dns_baseline.txt
+else
+  note_failure "DNS baseline (见 dns_baseline.err)"; cat dns_baseline.err >&2
+fi
 if [ "${#EXTRA_DOMAINS[@]}" -gt 0 ]; then
   for extra in "${EXTRA_DOMAINS[@]}"; do
     echo
     echo "### 备用域: $extra"
-    "$PYTHON" "$DNS_TOOL" baseline "$extra" | tee "dns_baseline_${extra}.txt"
-    "$PYTHON" "$DNS_TOOL" scan "$extra" | tee "subdomains_${extra}.txt"
+    if "$PYTHON" "$DNS_TOOL" baseline "$extra" >"dns_baseline_${extra}.txt" 2>"dns_baseline_${extra}.err"; then
+      cat "dns_baseline_${extra}.txt"
+    else
+      note_failure "DNS baseline ($extra)"
+    fi
+    if "$PYTHON" "$DNS_TOOL" scan "$extra" >"subdomains_${extra}.txt" 2>"subdomains_${extra}.err"; then
+      cat "subdomains_${extra}.txt"
+    else
+      note_failure "DNS scan ($extra)"
+    fi
   done
 fi
 echo
@@ -159,7 +216,11 @@ echo
 echo "===== [7/8] PTR 反向解析 ====="
 if [ -s ip_list.txt ]; then
   # shellcheck disable=SC2046
-  "$PYTHON" "$DNS_TOOL" ptr $(tr '\n' ' ' < ip_list.txt) | tee reverse.txt
+  if "$PYTHON" "$DNS_TOOL" ptr $(tr '\n' ' ' < ip_list.txt) >reverse.txt 2>reverse.err; then
+    cat reverse.txt
+  else
+    note_failure "DNS ptr (见 reverse.err)"; cat reverse.err >&2
+  fi
 else
   echo "  (无 IP,跳过)" | tee reverse.txt
 fi
@@ -176,13 +237,16 @@ echo "===== [8/8] 证书透明度日志 (CT) ====="
 CURL="$(command -v curl.exe || command -v curl || true)"
 if [ -z "$CURL" ]; then
   echo "[警告] 找不到 curl,跳过 CT 步骤。" | tee "${DOMAIN//./_}_ct.txt"
+  note_failure "curl 不可用,步骤 8 未执行"
 else
   for d in "${DOMAINS[@]}"; do
     tag="${d//./_}"
     echo "--- Cert Spotter: $d ---"
-    "$CURL" -sS --max-time 50 \
+    if ! "$CURL" -sS --max-time 50 \
       "https://api.certspotter.com/v1/issuances?domain=$d&include_subdomains=true&expand=dns_names" \
-      -o "${tag}_certspotter.json"
+      -o "${tag}_certspotter.json" 2>"${tag}_certspotter.err"; then
+      note_failure "Cert Spotter 查询 ($d, 见 ${tag}_certspotter.err)"
+    fi
     "$PYTHON" -c "
 import json,sys
 try:
@@ -203,7 +267,14 @@ echo
 
 # ---------- 收尾 ----------
 echo "============================================================"
-echo "数据收集完成,全部保存在: $OUT"
+if [ "$FAILED" -eq 0 ]; then
+  echo "数据收集完成,全部保存在: $OUT"
+else
+  echo "数据收集【不完整】,产物保存在: $OUT"
+  echo "以下 $FAILED 个步骤失败,相关结论不可采信:"
+  for s in "${FAILED_STEPS[@]}"; do echo "  - $s"; done
+  echo "警告:失败步骤产生的空文件 != 目标无资产。排查后再下结论。"
+fi
 echo
 echo "下一步(需人工,脚本不替你做):"
 echo "  1. 搜索引擎溯源:搜 '$DOMAIN 教务 缴费 统一身份认证',新子域回到 resolve 解析"
@@ -216,3 +287,6 @@ if [ -n "$SHODAN" ]; then
   echo "最终额度:"
   "$SHODAN" info 2>/dev/null | head -2
 fi
+
+# 有步骤失败则以非零码退出,杜绝"失败被读成零索引"。
+[ "$FAILED" -eq 0 ] || exit 3

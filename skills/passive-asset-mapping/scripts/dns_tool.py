@@ -10,12 +10,18 @@
   reverse   <IP...>           ptr 的别名
   txt       <名称...>         查询任意名称的 TXT 记录 (SPF/DMARC 等)
 
-所有 nslookup 输出按 GBK 解码，只解析"名称:"之后的答案段，避免把 DNS 服务器自身的 fe80::1 当作结果。
+nslookup 输出先按 UTF-8 解码、失败再回退 GBK；只解析"名称:"之后的答案段，
+避免把 DNS 服务器自身的 fe80::1 当作结果。所有名称/参数先过白名单校验，
+防止把 "-type=ns" 这类以连字符开头的值注入 nslookup 当作选项。
 """
 import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+
+# 域名/IP 统一白名单:字母数字点连字符冒号斜杠,不允许以 - 开头
+# (以 - 开头会被 nslookup 当作选项,例如 "-type=ns")。
+TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:/]{0,252}$")
 
 IP_RE = re.compile(
     r"^\s*(?:Address(?:es)?:\s*)?"
@@ -52,8 +58,27 @@ yxt ykt xgxt xgb jxjy sx sxx
 """.split()
 
 
+def decode_output(raw):
+    """UTF-8 优先(非中文系统),失败回退 GBK(中文 Windows nslookup)。"""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("gbk", "replace")
+
+
+def check_target(value):
+    """校验域名/IP,拒绝以连字符开头的参数注入(如 -type=ns)。"""
+    if not TARGET_RE.match(value or ""):
+        print("[错误] 非法名称/IP(只允许字母数字点连字符冒号斜杠,且不以 - 开头): %r" % value,
+              file=sys.stderr)
+        return False
+    return True
+
+
 def nslookup(name, rtype=None, timeout=10):
     """返回解码后的行列表。"""
+    if not check_target(name):
+        return []
     cmd = ["nslookup"]
     if rtype:
         cmd += ["-type=" + rtype]
@@ -62,7 +87,7 @@ def nslookup(name, rtype=None, timeout=10):
         raw = subprocess.run(cmd, capture_output=True, timeout=timeout).stdout
     except Exception:
         return []
-    return raw.decode("gbk", "replace").replace("\r", "").split("\n")
+    return decode_output(raw).replace("\r", "").split("\n")
 
 
 def answers(lines):
@@ -98,6 +123,8 @@ def cmd_resolve(domain, subs):
     print("=== 解析 %s ===" % domain)
     for token in subs:
         fqdn = token if "." in token else token + "." + domain
+        if not check_target(fqdn):
+            continue
         ips = answers(nslookup(fqdn))
         print("%-36s %s" % (fqdn, "  ".join(ips) if ips else "(无 A/AAAA)"))
 
@@ -158,6 +185,8 @@ def cmd_baseline(domains):
 def cmd_ptr(ips):
     print("=== 反向解析 ===")
     for ip in ips:
+        if not check_target(ip):
+            continue
         lines = nslookup(ip, "PTR")
         names = []
         for line in lines:
@@ -169,6 +198,8 @@ def cmd_ptr(ips):
 def cmd_txt(names):
     print("=== TXT 记录 ===")
     for n in names:
+        if not check_target(n):
+            continue
         res = answers(nslookup(n, "TXT"))
         print("%-40s %s" % (n, " | ".join(res) if res else "(空)"))
 
