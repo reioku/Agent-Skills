@@ -39,10 +39,14 @@ def parse_frontmatter(text):
         return None
     data = {}
     cur = None
+    dup = set()
     for line in m.group(1).splitlines():
         top = re.match(r"^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$", line)
         if top and not line[:1].isspace():
             cur = top.group(1)
+            # 重复键:Agent Skills 规范要求重复/非法 YAML 拒绝加载,校验器应与之对齐。
+            if cur in data:
+                dup.add(cur)
             data[cur] = [top.group(2)]
         elif cur is not None and line.strip():
             data[cur].append(line.strip())
@@ -52,6 +56,9 @@ def parse_frontmatter(text):
         # 去掉块标量指示符(| / > 及可选的 - + 修饰)
         value = re.sub(r"^[|>][+-]?\s*", "", value)
         out[key] = value
+    # 重复键不进 out(避免静默覆盖),交由 validate 报错。
+    if dup:
+        out["__dup_keys__"] = ", ".join(sorted(dup))
     return out
 
 
@@ -60,6 +67,9 @@ def validate(meta, dirname):
     problems = []
     unknown = [k for k in meta if k not in ALLOWED]
     missing = [k for k in REQUIRED if k not in meta]
+    if "__dup_keys__" in meta:
+        problems.append("重复键 %s (规范要求重复 YAML 拒绝加载)" % meta["__dup_keys__"])
+        del meta["__dup_keys__"]
     if unknown:
         problems.append("非法键 %s (允许: %s)" % (", ".join(unknown), ", ".join(sorted(ALLOWED))))
     if missing:
@@ -75,7 +85,12 @@ def validate(meta, dirname):
             problems.append("name 与目录名不一致: %r != %r" % (name, dirname))
 
     desc = meta.get("description", "")
-    if desc and len(desc) > DESC_MAX:
+    # 空 description 也要拦:description 是唯一触发依据,空串等于技能装不上还拿绿灯。
+    # 之前用 `if desc and ...` 会让 description: "" 静默通过,这是校验漏洞。
+    # 只在键存在(即不在 missing 里)时才额外判空,避免与「缺少必需键」重复报。
+    if "description" in meta and not desc.strip():
+        problems.append("description 为空")
+    elif len(desc) > DESC_MAX:
         problems.append("description 过长 (%d > %d)" % (len(desc), DESC_MAX))
 
     compat = meta.get("compatibility", "")

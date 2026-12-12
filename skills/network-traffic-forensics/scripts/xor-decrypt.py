@@ -26,9 +26,28 @@ def printable_ratio(buf):
 
 
 def preview(buf, limit=240):
+    # 解密结果是攻击者可控的,打到 stdout 前剥掉控制字符,避免终端注入。
     text = buf.decode("latin-1")
     text = "".join(ch if (32 <= ord(ch) <= 126 or ch in "\r\n\t") else "." for ch in text)
     return text[:limit]
+
+
+def _repo_root():
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+
+
+def assert_outside_repo(path):
+    """拒绝把解密产物写到 skill 仓库内部,防止明文凭据被 git add 误提交。"""
+    target = os.path.normpath(os.path.abspath(path))
+    root = _repo_root()
+    try:
+        inside = os.path.commonpath([target, root]) == root
+    except ValueError:
+        inside = False
+    if inside:
+        print("拒绝:输出不能落在 skill 仓库内部: " + path, file=sys.stderr)
+        print("解密产物是明文凭据,必须放仓库之外,避免误提交进 git 历史。", file=sys.stderr)
+        sys.exit(3)
 
 
 def xor_with_key(buf, key):
@@ -106,6 +125,7 @@ def main(argv=None):
     print("sha256=" + hashlib.sha256(decrypted).hexdigest())
     print("preview: " + preview(decrypted).replace("\n", " "))
     if args.out:
+        assert_outside_repo(args.out)
         parent = os.path.dirname(os.path.abspath(args.out))
         if parent:
             os.makedirs(parent, exist_ok=True)

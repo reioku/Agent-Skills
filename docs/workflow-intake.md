@@ -64,10 +64,11 @@ echo "--- python ---"; python3 -V; pip3 list 2>/dev/null | grep -iE "scapy|pysha
 echo "--- node ---"; node -v
 echo "--- cpu/mem ---"; nproc; free -h | head -2
 echo "--- disk ---"; df -h | head -5
-echo "--- where pcap live ---"; ls -la ~/cases 2>/dev/null; ls -la ~/pcap 2>/dev/null; ls -la /data 2>/dev/null
-echo "--- home dirs ---"; ls -la ~ | head -30
+echo "--- where pcap live ---"; for d in ~/cases ~/pcap /data; do [ -d "$d" ] && echo "存在: $d" || echo "不存在: $d"; done
 
 如果某条命令不存在,把"not found"也原样贴出来,这本身就是有用信息。
+
+注意:只报路径存在与否,不要贴出这些目录下的文件名清单或家目录内容——那属于隐私,不要进对话和仓库。
 ```
 
 ---

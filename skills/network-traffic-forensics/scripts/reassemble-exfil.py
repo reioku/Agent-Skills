@@ -34,6 +34,30 @@ def natural_key(value):
 
 MAX_DECODE_BYTES = 32 * 1024 * 1024  # 所有候选解码结果合计上限
 MAX_CANDIDATES = 512  # 候选数量上限
+MAX_JOINED_BYTES = 64 * 1024 * 1024  # 重组后载荷总量上限,与 read_pcap/reasm 对齐
+
+
+def _repo_root():
+    """返回本脚本所在 skill 仓库的根目录绝对路径。"""
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+
+
+def assert_outside_repo(path):
+    """拒绝把解密/重组产物写到 skill 仓库内部。
+
+    取证产物是明文凭据、外传载荷,落进仓库工作区后一句 git add . 就进历史。
+    防线放在代码里,而不是靠"记得不提交"的自律。
+    """
+    target = os.path.normpath(os.path.abspath(path))
+    root = _repo_root()
+    try:
+        inside = os.path.commonpath([target, root]) == root
+    except ValueError:  # Windows 上不同盘符
+        inside = False
+    if inside:
+        print("拒绝:输出不能落在 skill 仓库内部: " + path, file=sys.stderr)
+        print("取证产物是明文凭据/载荷,必须放仓库之外,避免误提交进 git 历史。", file=sys.stderr)
+        sys.exit(3)
 
 
 def decode_chain(buf):
@@ -81,6 +105,8 @@ def decode_chain(buf):
 
 
 def preview(buf, limit=240):
+    # 载荷是攻击者可控的,打到 stdout 前剥掉控制字符(含 ANSI 转义、退格等),
+    # 避免终端注入;只保留可打印 ASCII 与换行/制表。
     text = buf.decode("latin-1")
     text = "".join(ch if (32 <= ord(ch) <= 126 or ch in "\r\n\t") else "." for ch in text)
     return text[:limit]
@@ -164,13 +190,19 @@ def main(argv=None):
         print("source=%s files=%d" % (args.dir, len(names)))
 
     sep = args.separator.encode("utf-8") if args.separator else b""
-    joined = b""
+    # 用 b"".join 而非逐片 += 累加:后者是平方复杂度,大载荷会拖垮分析机。
+    parts = []
     for i, piece in enumerate(pieces):
-        joined += piece
+        parts.append(piece)
         if sep and i < len(pieces) - 1:
-            joined += sep
+            parts.append(sep)
+    joined = b"".join(parts)
+    if len(joined) > MAX_JOINED_BYTES:
+        print("error: 重组后载荷 %d 字节超过上限 %d,拒绝写入" % (len(joined), MAX_JOINED_BYTES), file=sys.stderr)
+        return 1
 
     out_path = args.out or "exfil.bin"
+    assert_outside_repo(out_path)
     parent = os.path.dirname(os.path.abspath(out_path))
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -188,6 +220,7 @@ def main(argv=None):
             print("[depth %d] %s bytes=%d printableRatio=%.3f" % (depth, label, len(data), printable_ratio(data)))
             print("  " + preview(data).replace("\n", " "))
             if args.decode_out and (not args.pick or label == args.pick):
+                assert_outside_repo(args.decode_out)
                 os.makedirs(args.decode_out, exist_ok=True)
                 fp = os.path.join(args.decode_out, safe_name(label) + ".bin")
                 with open(fp, "wb") as fh:

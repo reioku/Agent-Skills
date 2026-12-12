@@ -9,6 +9,7 @@ description: |
   on, or asks what happened on the wire during an incident window. Do NOT use it for
   website or app traffic analytics (GA4、埋点、PV/UV 指标), for deploying live capture or
   IDS on production links, or for pure pcap file-format questions.
+compatibility: Python 3.8+ or Node 18+ (dual implementations); tshark optional. 取证脚本拒绝把产物写到仓库内。
 metadata:
   version: 1.1.1
 ---
@@ -19,6 +20,7 @@ metadata:
 
 ## Inputs to collect
 
+- **授权确认(第一步)**:先问清"这份流量是否在你的授权范围内、你是否有权处理其中的内容(可能含他人凭据/隐私)"。得到明确答复再开始;没有授权就只做通用讲解,不接触具体抓包。取证接触的是他人流量与凭据,比资产测绘更需要先确认有权处理。
 - 捕获文件路径与时间范围(先把无关时段切掉,能省掉大部分无效检索)
 - 事件假设:怀疑谁在干什么(C2 对话?数据外传?凭据泄露?横向移动?)——没有假设时只做基线,别在大包里凭感觉翻
 - 是否能看到明文载荷(TLS/QUIC 加密只能做元数据侧分析)
