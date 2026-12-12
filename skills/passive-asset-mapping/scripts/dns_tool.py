@@ -15,14 +15,19 @@ nslookup 输出先按 UTF-8 解码、失败再回退 GBK；只解析"名称:"之
 防止把 "-type=ns" 这类以连字符开头的值注入 nslookup 当作选项。
 """
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
+# 取绝对路径:CreateProcess 会在当前目录先找同名可执行文件,
+# 在不可信目录里运行时裸 "nslookup" 可能被同名文件劫持。
+NSLOOKUP = shutil.which("nslookup")
+
 # 域名与 IP 分开校验,收紧字符类:
-# - 域名:字母数字点连字符,不允许以 - 开头(否则被 nslookup 当选项),长度 ≤253
+# - 域名:按标签校验,每段 1-63、不以 - 开头/结尾、总长 ≤253
 # - IPv4:四段 0-255;IPv6:十六进制/冒号
-DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 IPV6_RE = re.compile(r"^[0-9A-Fa-f:]+$")
 
@@ -69,6 +74,13 @@ def decode_output(raw):
         return raw.decode("gbk", "replace")
 
 
+def valid_domain(value):
+    """按 DNS 标签校验域名:每段 1-63 字符、首尾不能是连字符、总长 ≤253。"""
+    if not value or len(value) > 253 or value.startswith(".") or value.endswith("."):
+        return False
+    return all(LABEL_RE.match(label) for label in value.split("."))
+
+
 def check_target(value):
     """校验域名/IP,拒绝以连字符开头的参数注入(如 -type=ns)。"""
     if not value or len(value) > 253:
@@ -78,9 +90,9 @@ def check_target(value):
     elif ":" in value:
         ok = bool(IPV6_RE.match(value))
     else:
-        ok = bool(DOMAIN_RE.match(value))
+        ok = valid_domain(value)
     if not ok:
-        print("[错误] 非法域名/IP(字母数字点连字符,或合法 IPv4/IPv6;不以 - 开头): %r" % value,
+        print("[错误] 非法域名/IP(域名按标签校验,IPv4 每段 0-255;不以 - 开头): %r" % value,
               file=sys.stderr)
         return False
     return True
@@ -90,7 +102,10 @@ def nslookup(name, rtype=None, timeout=10):
     """返回解码后的行列表。"""
     if not check_target(name):
         return []
-    cmd = ["nslookup"]
+    if not NSLOOKUP:
+        print("[错误] 找不到 nslookup,请先安装 DNS 工具(dnsutils / bind-utils)", file=sys.stderr)
+        return []
+    cmd = [NSLOOKUP]
     if rtype:
         cmd += ["-type=" + rtype]
     cmd.append(name)

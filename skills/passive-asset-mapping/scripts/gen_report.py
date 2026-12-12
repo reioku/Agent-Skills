@@ -5,8 +5,8 @@
 用法: python3 gen_report.py <域名> [输出目录]
 
 输出目录:显式传入则用之;否则取 $RECON_ROOT/<域名>;
-$RECON_ROOT 未设置时取 ~/.recon/<域名>。**绝不默认落到仓库内**,
-因为 recon/ 下是第三方资产数据,误提交等于泄露。
+$RECON_ROOT 未设置时取 $PWD/recon/<域名>(与 recon.sh 的默认一致)。
+**绝不默认落到仓库内**,因为 recon/ 下是第三方资产数据,误提交等于泄露。
 显式传入的输出目录同样会被校验,拒绝指向仓库内部。
 
 读取以下文件(存在则解析,不存在则跳过并标注):
@@ -23,17 +23,20 @@ import sys
 from datetime import date
 
 DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 
 DOMAIN = sys.argv[1] if len(sys.argv) > 1 else ""
 if not DOMAIN:
     print("用法: python3 gen_report.py <域名> [输出目录]")
     sys.exit(1)
 # 域名会被拼进输出路径,先校验,避免 ../ 之类造成越界读写
-if not DOMAIN_RE.match(DOMAIN) or "/" in DOMAIN or "\\" in DOMAIN:
+# 按 DNS 标签逐段校验,挡掉 a..b 这类不能构成有效查询的形态
+if (not DOMAIN_RE.match(DOMAIN) or "/" in DOMAIN or "\\" in DOMAIN
+        or not all(LABEL_RE.match(lbl) for lbl in DOMAIN.split("."))):
     print("域名不合法: " + DOMAIN)
     sys.exit(2)
 
-_DEFAULT_ROOT = os.environ.get("RECON_ROOT") or os.path.expanduser("~/.recon")
+_DEFAULT_ROOT = os.environ.get("RECON_ROOT") or os.path.join(os.getcwd(), "recon")
 OUT = os.path.normpath(
     sys.argv[2] if len(sys.argv) > 2 else os.path.join(_DEFAULT_ROOT, DOMAIN)
 )

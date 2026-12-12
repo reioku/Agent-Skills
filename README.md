@@ -28,7 +28,8 @@ agent-skills/                      ← 仓库根
 ├── README.md  LICENSE  NOTICE  SECURITY.md
 ├── .gitignore  .gitattributes
 ├── tests/parity.sh                 ← 双实现一致性校验
-└── .github/workflows/ci.yml        ← CI:语法检查 + 一致性校验
+├── tests/lint_frontmatter.py       ← SKILL.md frontmatter 校验(name/长度/未知键)
+└── .github/workflows/ci.yml        ← CI:语法检查 + frontmatter 校验 + 一致性校验
 ```
 
 ## 新增一个 skill
@@ -61,15 +62,18 @@ git push -u origin main --tags
 
 ### 用 skills CLI(跨 agent 一条命令)
 
+> 供应链提示:CLI 是 npm 上的第三方包。下面的命令**锁定了版本**,升级前请自行审阅其变更;
+> 更保守的做法是用「手动复制 / 本机开发」两节的办法,只取本仓库的文本文件。
+
 ```bash
-# 看看仓库里有什么
-npx skills add reioku/Agent-Skills --list
+# 看看仓库里有什么(先审阅再安装)
+npx skills@1.10.1 add reioku/Agent-Skills --list
 
 # 全局安装,指定 agent
-npx skills add reioku/Agent-Skills --skill network-traffic-forensics -g -a claude-code -a codex -a cursor -a copilot
+npx skills@1.10.1 add reioku/Agent-Skills --skill network-traffic-forensics -g -a claude-code -a codex -a cursor -a copilot
 
 # Windows 上符号链接需要开发者模式或管理员权限,不行就加 --copy
-npx skills add reioku/Agent-Skills --skill network-traffic-forensics -g -a claude-code --copy
+npx skills@1.10.1 add reioku/Agent-Skills --skill network-traffic-forensics -g -a claude-code --copy
 ```
 
 ### 手动复制

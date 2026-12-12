@@ -10,7 +10,7 @@ description: |
   website or app traffic analytics (GA4、埋点、PV/UV 指标), for deploying live capture or
   IDS on production links, or for pure pcap file-format questions.
 metadata:
-  version: 1.0.0
+  version: 1.0.1
 ---
 
 # Network Traffic Forensics

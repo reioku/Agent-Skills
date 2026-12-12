@@ -25,38 +25,44 @@ LINKTYPE_ETHERNET = 1
 
 
 # --------------------------------------------------------------- pcap 读取
+MAX_PACKET = 64 * 1024 * 1024  # 单包上限:超过即视为畸形文件,避免一次分配耗尽内存
+
+
 def read_pcap(path):
-    """逐包产出 (ts, linktype, raw_bytes)。支持大小端与纳秒/微秒时间戳。"""
+    """逐包产出 (ts, linktype, raw_bytes)。支持大小端与纳秒/微秒时间戳。
+
+    流式读取:每次只保留一个包的记录,不把整份文件读进内存,
+    因此数 GB 的抓包也不会把分析机打爆。
+    """
     with open(path, "rb") as f:
-        data = f.read()
-    if len(data) < 24:
-        raise ValueError("文件过小，不是 pcap")
-    magic = data[:4]
-    if magic == b"\xd4\xc3\xb2\xa1":
-        endian, nano = "<", False
-    elif magic == b"\xa1\xb2\xc3\xd4":
-        endian, nano = ">", False
-    elif magic == b"\x4d\x3c\xb2\xa1":
-        endian, nano = "<", True
-    elif magic == b"\xa1\xb2\x3c\x4d":
-        endian, nano = ">", True
-    else:
-        raise ValueError("不是 pcap 文件 (magic=%s)" % magic.hex())
-    linktype = struct.unpack(endian + "I", data[20:24])[0]
-    off, n = 24, len(data)
-    while off + 16 <= n:
-        ts_s, ts_f, incl, _orig = struct.unpack(endian + "IIII", data[off:off + 16])
-        off += 16
-        # 截断包:incl 超出剩余字节时只取实际存在的数据并停止,不静默产出短包后继续
-        if off + incl > n:
-            pkt = data[off:n]
+        head = f.read(24)
+        if len(head) < 24:
+            raise ValueError("文件过小，不是 pcap")
+        magic = head[:4]
+        if magic == b"\xd4\xc3\xb2\xa1":
+            endian, nano = "<", False
+        elif magic == b"\xa1\xb2\xc3\xd4":
+            endian, nano = ">", False
+        elif magic == b"\x4d\x3c\xb2\xa1":
+            endian, nano = "<", True
+        elif magic == b"\xa1\xb2\x3c\x4d":
+            endian, nano = ">", True
+        else:
+            raise ValueError("不是 pcap 文件 (magic=%s)" % magic.hex())
+        linktype = struct.unpack(endian + "I", head[20:24])[0]
+        while True:
+            rec = f.read(16)
+            if len(rec) < 16:
+                break
+            ts_s, ts_f, incl, _orig = struct.unpack(endian + "IIII", rec)
+            if incl > MAX_PACKET:
+                raise ValueError("包长度异常 (%d 字节)，疑似畸形 pcap" % incl)
+            pkt = f.read(incl)
             ts = ts_s + (ts_f / 1e9 if nano else ts_f / 1e6)
             yield ts, linktype, pkt
-            break
-        pkt = data[off:off + incl]
-        off += incl
-        ts = ts_s + (ts_f / 1e9 if nano else ts_f / 1e6)
-        yield ts, linktype, pkt
+            # 截断包:只取实际存在的字节并停止,不静默产出短包后继续
+            if len(pkt) < incl:
+                break
 
 
 # ------------------------------------------------------- 链路层 / PCAPdroid 扩展
@@ -153,6 +159,9 @@ def parse_l4(proto, pl):
 
 
 # --------------------------------------------------------------- 流重组
+MAX_REASM = 64 * 1024 * 1024  # 单方向重组上限:超出即视为异常,不零填充到 GB 级
+
+
 class Direction(object):
     """单方向重组状态。base 决定相对偏移起点。"""
 
@@ -166,6 +175,7 @@ class Direction(object):
         self.nbytes = 0
         self.syn_times = []
         self.seg_ts = {}
+        self.dropped_segs = 0  # 超出上限而丢弃的分段数,供上层提示"结果不完整"
 
     def add(self, seq, data, ts):
         if self.first_ts is None:
@@ -182,11 +192,15 @@ class Direction(object):
         base = self.base
         if base is None:
             base = min(self.segs)
+        self.dropped_segs = 0
         buf = bytearray()
         for seq in sorted(self.segs):
             data = self.segs[seq]
             off = (seq - base) & 0xFFFFFFFF
-            if off > 0x20000000:
+            # 伪造的 seq 可以把单方向"零填充"推到数百 MB。超过上限的分段丢弃并计数,
+            # 让调用方能够提示结果不完整,而不是静默 OOM 或产出大片空字节。
+            if off > MAX_REASM or off + len(data) > MAX_REASM:
+                self.dropped_segs += 1
                 continue
             if off + len(data) > len(buf):
                 buf.extend(b"\x00" * (off + len(data) - len(buf)))

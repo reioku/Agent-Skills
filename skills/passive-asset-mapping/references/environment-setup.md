@@ -58,7 +58,7 @@ skill 自带的 `scripts/` 里路径通过环境变量注入,不写死:
 |---|---|---|
 | `SHODAN_BIN` | shodan 可执行文件路径 | `shodan`(走 PATH) |
 | `PYTHON_BIN` | Python 路径 | `python3` |
-| `RECON_ROOT` | 输出根目录 | `~/.recon`（仓库内路径会被脚本拒绝） |
+| `RECON_ROOT` | 输出根目录 | `$PWD/recon`（即会话工作目录下的 `recon/`;仓库内路径会被脚本拒绝） |
 
 例(Linux/macOS):
 
@@ -78,6 +78,13 @@ export PYTHON_BIN="python"            # Windows 上一般没有 python3
 export RECON_ROOT="$HOME/recon"       # 别指向仓库内目录
 bash skills/passive-asset-mapping/scripts/recon.sh example.edu.cn
 ```
+
+不设 `RECON_ROOT` 时,产物默认落到**当前工作目录**的 `recon/<目标>/`,与 `SKILL.md` 的约定一致;
+在受限沙箱(只能写工作区)里这样能直接跑通,需要跨会话保留时再显式指定 `RECON_ROOT`。
+
+**平台依赖**:`recon.sh` 用到 GNU 的 `timeout`、`mapfile`(bash 4+),`tests/parity.sh` 用到 `sha256sum`。
+macOS 默认没有这些命令,需要 `brew install coreutils` 并把 `gtimeout` 链接为 `timeout`;
+工具缺失时脚本会把这些步骤记为「失败」并在收尾时以非零码退出,不会伪装成成功。
 
 ## 额度规则(实测)
 

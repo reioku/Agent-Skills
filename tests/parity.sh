@@ -18,6 +18,15 @@ command -v node >/dev/null 2>&1 || { echo "需要在 PATH 里找到 node" >&2; e
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# sha256sum 是 GNU 工具,macOS 只有 shasum -a 256
+sha() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
 # 合成夹具:已知明文 + 8 字节重复密钥 XOR 得到密文,再拆成 6 个 hex 分片。
 "$PY" - "$TMP" <<'PY'
 import pathlib, sys
@@ -51,7 +60,25 @@ diff -r "$TMP/py_dec" "$TMP/js_dec" >/dev/null || {
   diff -r "$TMP/py_dec" "$TMP/js_dec" >&2
   exit 1
 }
-echo "   ok  sha256=$(sha256sum "$TMP/py.bin" | cut -d' ' -f1)"
+echo "   ok  sha256=$(sha "$TMP/py.bin")"
+
+echo "== reassemble-exfil --dir 混合命名排序:python vs node =="
+mkdir -p "$TMP/mixed"
+printf 'A' > "$TMP/mixed/1.bin"
+printf 'B' > "$TMP/mixed/2.bin"
+printf 'C' > "$TMP/mixed/10.bin"
+printf 'D' > "$TMP/mixed/part-a.bin"
+for order in asc desc; do
+  "$PY" "$SCRIPTS/reassemble-exfil.py" --dir "$TMP/mixed" --ext .bin \
+      --sort "$order" --out "$TMP/m_py_$order.bin" > "$TMP/m_py_$order.log"
+  node "$SCRIPTS/reassemble-exfil.mjs" --dir "$TMP/mixed" --ext .bin \
+      --sort "$order" --out "$TMP/m_js_$order.bin" > "$TMP/m_js_$order.log"
+  cmp -s "$TMP/m_py_$order.bin" "$TMP/m_js_$order.bin" || {
+    echo "FAIL: --dir --sort $order 排序结果不一致" >&2
+    exit 1
+  }
+done
+echo "   ok  asc=$(cat "$TMP/m_py_asc.bin") desc=$(cat "$TMP/m_py_desc.bin")"
 
 echo "== xor-decrypt:python vs node =="
 "$PY" "$SCRIPTS/xor-decrypt.py" \
@@ -63,6 +90,6 @@ node "$SCRIPTS/xor-decrypt.mjs" \
 
 cmp -s "$TMP/py.txt" "$TMP/js.txt" || { echo "FAIL: 解密产物不一致" >&2; exit 1; }
 grep -q 'flag{parity_check}' "$TMP/py.txt" || { echo "FAIL: 明文未还原" >&2; exit 1; }
-echo "   ok  sha256=$(sha256sum "$TMP/py.txt" | cut -d' ' -f1)"
+echo "   ok  sha256=$(sha "$TMP/py.txt")"
 
 echo "全部通过"

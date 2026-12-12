@@ -6,7 +6,7 @@
 - 案件目录:`%TEMP%/ntwf-eval/case-01`
 - 技能:`network-traffic-forensics`(`skills/network-traffic-forensics/SKILL.md`,含 `scripts/reassemble-exfil.mjs`、`scripts/xor-decrypt.mjs`、`references/forensics-methodology.md`、`references/protocol-playbooks.md`)
 - 执行环境:Windows / PowerShell 5.1 / Node v26.13.1 / **无 tshark、无 Wireshark(按约束未尝试安装或联网安装)**
-- 本文件即任务指定的交付物文件。
+- 交付物:本次评测指定的产物就是这份记录文件。
 
 ---
 

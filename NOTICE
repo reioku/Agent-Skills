@@ -3,18 +3,20 @@ NOTICE
 This repository includes work that references third-party material:
 
 skills/network-traffic-forensics/SKILL.md
-  The tshark command vocabulary in this file was informed by
-  "performing-network-packet-capture-analysis" from the plurigrid/asi project,
-  licensed under the Apache License 2.0.
-  https://github.com/plurigrid/asi
+  The tshark command vocabulary in this file was informed by the project
+  "plurigrid/asi" (https://github.com/plurigrid/asi), which is distributed
+  under the MIT License (verified 2026-12-12).
 
   Only general command syntax was consulted. No source code, text or file was
   copied from that project: the procedure, methodology, reference manuals and
   scripts in this repository are original work, so this repository is not a
-  derivative work of it and does not redistribute Apache-2.0 licensed files.
+  derivative work of it and does not redistribute any third-party licensed
+  files. Because nothing was copied, no upstream NOTICE or license text is
+  reproduced here; if that ever changes, the corresponding license and notice
+  will be added.
+
   If you believe any part of this repository is derived from that project,
   please open an issue and it will be fixed or removed.
 
 libs/plib.py
   Original work by the repository author.
-

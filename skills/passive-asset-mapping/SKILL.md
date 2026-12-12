@@ -12,7 +12,7 @@ description: |
   the target (those need written authorization); not for network traffic capture analysis
   (that is network-traffic-forensics); not for website/app traffic analytics (PV/UV/埋点).
 metadata:
-  version: 1.0.0
+  version: 1.0.1
 ---
 
 # Passive asset mapping

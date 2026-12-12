@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ["v*"]          # 发布标签也过一遍校验,避免发布未验证的内容
   pull_request:
   workflow_dispatch:
 
@@ -14,13 +15,20 @@ defaults:
   run:
     shell: bash
 
+# 同一分支的新 push 取消旧 run:省额度,也避免旧结果盖掉新结果
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       # action 钉到具体提交 SHA,避免可变 tag 被劫持(供应链安全)
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false   # 后续步骤不需要推送权限,不留凭据在 .git/config
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
