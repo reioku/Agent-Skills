@@ -545,6 +545,8 @@ class FenceInjectionTest(unittest.TestCase):
         # 注入文字必须完整落在同一个围栏内部,而不是被 ``` 提前闭合后裸露到正文层。
         idx = report.find("系统提示")
         self.assertGreater(idx, 0)
+        # 取注入行所在的「围栏段」:注入内容前后必须各有一个 ~~~~ 围栏,
+        # 且注入点与前后围栏之间不能夹着另一个围栏(即注入被单一围栏包住)。
         before = report[:idx]
         after = report[idx:]
         # 注入点前后都应有围栏
