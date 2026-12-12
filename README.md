@@ -121,7 +121,7 @@ cmd /c "mklink /J %USERPROFILE%\.minimax\skills\passive-asset-mapping  <repo>\sk
 ## 打包一份可移植副本(拷到云电脑)
 
 ```powershell
-Compress-Archive -Path "skills\network-traffic-forensics" -DestinationPath "$env:TEMP\network-traffic-forensics-v1.1.1.zip" -Force
+Compress-Archive -Path "skills\network-traffic-forensics" -DestinationPath "$env:TEMP\network-traffic-forensics-v1.2.0.zip" -Force
 ```
 
 zip 不入库(`.gitignore` 已排除 `*.zip`),需要时现打,避免仓库里堆二进制。
