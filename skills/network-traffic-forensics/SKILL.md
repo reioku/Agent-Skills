@@ -140,4 +140,5 @@ Get-FileHash -Algorithm SHA256 capture.pcap | Format-List | Out-File -Encoding U
 
 ## 参考与许可
 
-命令词表参考 `plurigrid/asi` 的 `performing-network-packet-capture-analysis`(Apache-2.0)。
+命令词表参考 `plurigrid/asi` 的 `performing-network-packet-capture-analysis`(MIT)。仅参考命令语法,
+未复制其任何文件或文本;详见仓库 `NOTICE`。

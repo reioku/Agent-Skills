@@ -29,7 +29,10 @@ agent-skills/                      ← 仓库根
 ├── .gitignore  .gitattributes
 ├── tests/parity.sh                 ← 双实现一致性校验
 ├── tests/lint_frontmatter.py       ← SKILL.md frontmatter 校验(name/长度/未知键)
-└── .github/workflows/ci.yml        ← CI:语法检查 + frontmatter 校验 + 一致性校验
+└── .github/
+    ├── workflows/ci.yml            ← CI:语法检查 + frontmatter 校验 + 一致性校验
+    ├── dependabot.yml              ← 每周检查钉住的 action 是否该升级
+    └── PULL_REQUEST_TEMPLATE.md    ← PR 自查清单(不含真实目标数据/凭据)
 ```
 
 ## 新增一个 skill
@@ -52,7 +55,7 @@ agent-skills/                      ← 仓库根
 ```bash
 git add skills/<skill-name>
 git commit -m "feat: add <skill-name> skill"
-git tag v1.0.0
+git tag v1.1.0        # 新增 skill 属于次版本号,按需调整
 git push -u origin main --tags
 ```
 
@@ -102,7 +105,7 @@ cmd /c "mklink /J %USERPROFILE%\.minimax\skills\passive-asset-mapping  <repo>\sk
 ## 打包一份可移植副本(拷到云电脑)
 
 ```powershell
-Compress-Archive -Path "skills\network-traffic-forensics" -DestinationPath "$env:TEMP\network-traffic-forensics-v1.0.0.zip" -Force
+Compress-Archive -Path "skills\network-traffic-forensics" -DestinationPath "$env:TEMP\network-traffic-forensics-v1.1.0.zip" -Force
 ```
 
 zip 不入库(`.gitignore` 已排除 `*.zip`),需要时现打,避免仓库里堆二进制。
@@ -186,5 +189,5 @@ python3 skills/network-traffic-forensics/scripts/xor-decrypt.py \\
 本仓库代码以 MIT 许可发布(见 `LICENSE`)。
 
 `skills/network-traffic-forensics/SKILL.md` 中的 tshark 命令词表参考了
-[`plurigrid/asi`](https://github.com/plurigrid/asi) 的 `performing-network-packet-capture-analysis`(Apache-2.0),
-见 `NOTICE`。
+[`plurigrid/asi`](https://github.com/plurigrid/asi) 的 `performing-network-packet-capture-analysis`(MIT),
+见 `NOTICE`。仅参考通用命令语法,未复制任何文件或文本。
