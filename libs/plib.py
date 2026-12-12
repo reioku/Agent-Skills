@@ -32,7 +32,8 @@ def read_pcap(path):
     """逐包产出 (ts, linktype, raw_bytes)。支持大小端与纳秒/微秒时间戳。
 
     流式读取:每次只保留一个包的记录,不把整份文件读进内存,
-    因此数 GB 的抓包也不会把分析机打爆。
+    因此大抓包也不会因为「读入整文件」而打爆内存。但注意:内存占用受
+    单包上限(64 MiB)、流重组上限、流数量上限共同约束,不是「无上限」。
     """
     with open(path, "rb") as f:
         head = f.read(24)
@@ -167,6 +168,7 @@ def parse_l4(proto, pl):
 
 # --------------------------------------------------------------- 流重组
 MAX_REASM = 64 * 1024 * 1024  # 单方向重组上限:超出即视为异常,不零填充到 GB 级
+MAX_FLOWS = 100000  # 流数上限:恶意 pcap 用海量小流可耗尽内存,超过即停止聚合
 
 
 class Direction(object):
@@ -267,7 +269,12 @@ class Flow(object):
 
 
 def build_flows(path, want_packets=False):
-    """读 pcap 并聚合成 Flow 列表。"""
+    """读 pcap 并聚合成 Flow 列表。
+
+    单包、单方向重组、lz4 解压都有 64 MiB 级上限,但「流数量」本身也是攻击面:
+    恶意 pcap 用海量小流(每流一个小包)仍可耗尽内存。这里对流数设硬上限
+    (MAX_FLOWS),超过即停止聚合并丢弃后续包,与其它资源上限对齐。
+    """
     flows = {}
     order = []
     packets = []
@@ -288,6 +295,8 @@ def build_flows(path, want_packets=False):
         key = (ip["proto"],) + ck
         fl = flows.get(key)
         if fl is None:
+            if len(flows) >= MAX_FLOWS:
+                continue  # 流数达上限,丢弃后续包,不再创建新流(防海量小流耗尽内存)
             fl = Flow(ip["proto"], key)
             flows[key] = fl
             order.append(key)

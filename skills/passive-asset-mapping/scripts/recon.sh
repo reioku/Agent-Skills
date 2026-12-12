@@ -113,8 +113,13 @@ if [ -d "$HERE/../../.." ]; then
     /*) _OUT_ABS="$_OUT_DIR" ;;
     *)  _OUT_ABS="$(pwd -P)/$_OUT_DIR" ;;
   esac
-  # 归一化 ./ 与 ../(纯字符串,不碰文件系统)
-  _OUT_ABS="$("$PYTHON" -c 'import os,sys; print(os.path.normpath(sys.argv[1]))' "$_OUT_ABS" 2>/dev/null || echo "$_OUT_ABS")"
+  # 归一化交给独立脚本(见 normpath_real.py):用 os.path.realpath 解析符号链接,
+  # 防止 RECON_ROOT 被设成指向仓库内部的符号链接时被纯字符串 normpath 放行。
+  # 解析失败必须中止(exit),不能 || echo 原样放行——那会让 ../ 未折叠的路径绕过防线。
+  if ! _OUT_ABS="$("$PYTHON" "$HERE/normpath_real.py" "$_OUT_ABS" 2>/dev/null)"; then
+    echo "[错误] 无法解析输出目录(路径归一化失败): $OUT" >&2
+    exit 3
+  fi
   case "$_OUT_ABS/" in
     "$_REPO"/*|"$_REPO"/)
       echo "[错误] 输出目录不能位于 skill 仓库内部: $OUT" >&2
@@ -125,6 +130,12 @@ if [ -d "$HERE/../../.." ]; then
 fi
 
 mkdir -p "$OUT/hosts" || { echo "[错误] 无法创建输出目录: $OUT" >&2; exit 1; }
+
+# 失败清单在启动时先写「进行中」占位,而不是只在收尾写:
+# 若脚本中途被杀/超时,残留的旧空清单会被 gen_report 误判成「零索引」。
+# 这里先落一个明确的进行中标记,收尾再重写终态(空=全部成功,或列出失败步骤)。
+printf '进行中(采集未完成,勿据此下结论)\n' > "$OUT/_failed_steps.txt"
+
 cd "$OUT" || exit 1
 
 EXTRA_LABEL="无"
@@ -323,6 +334,7 @@ echo
 echo "============================================================"
 if [ "$FAILED" -eq 0 ]; then
   echo "数据收集完成,全部保存在: $OUT"
+  # 全部成功:把启动时的「进行中」占位重写为空,gen_report 据此判定完整。
   : > "$OUT/_failed_steps.txt"
 else
   echo "数据收集【不完整】,产物保存在: $OUT"

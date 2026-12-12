@@ -118,4 +118,49 @@ cmp -s "$TMP/edge_py.bin" "$TMP/edge_js.bin" || {
 }
 echo "   ok  顺序=$(cat "$TMP/edge_py.bin")"
 
+echo "== reassemble-exfil --separator:python vs node =="
+# --separator 此前零覆盖:两版必须在分片间插入同一分隔符且字节一致。
+"$PY" "$SCRIPTS/reassemble-exfil.py" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --separator "|" --out "$TMP/sep_py.bin" > "$TMP/sep_py.log"
+node "$SCRIPTS/reassemble-exfil.mjs" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --separator "|" --out "$TMP/sep_js.bin" > "$TMP/sep_js.log"
+cmp -s "$TMP/sep_py.bin" "$TMP/sep_js.bin" || { echo "FAIL: --separator 产物不一致" >&2; exit 1; }
+echo "   ok  sha256=$(sha "$TMP/sep_py.bin")"
+
+echo "== reassemble-exfil --pick 精确取层:python vs node =="
+# --pick 此前零覆盖:两版应只写出指定解码层,产物字节一致。
+"$PY" "$SCRIPTS/reassemble-exfil.py" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --out "$TMP/pick_py.bin" --decode-chain --pick raw__hex --decode-out "$TMP/pick_py_dec" > "$TMP/pick_py.log"
+node "$SCRIPTS/reassemble-exfil.mjs" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --out "$TMP/pick_js.bin" --decode-chain --pick raw__hex --decode-out "$TMP/pick_js_dec" > "$TMP/pick_js.log"
+diff -r "$TMP/pick_py_dec" "$TMP/pick_js_dec" >/dev/null || {
+  echo "FAIL: --pick 解码层产物不一致" >&2
+  diff -r "$TMP/pick_py_dec" "$TMP/pick_js_dec" >&2
+  exit 1
+}
+echo "   ok  pick 层产物一致"
+
+echo "== stdout 逐字节比对(reassemble-exfil) =="
+# 产物一致不代表 stdout 一致;排序键、行数、sha256 等输出也应逐字节相同,
+# 否则两版「输出逐字节一致」的承诺不成立。此处比对无 --decode-out 时的纯 stdout。
+# 两版写不同的 out 文件,故 out=/source= 路径是本名差异,归一化掉后再比对。
+"$PY" "$SCRIPTS/reassemble-exfil.py" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --out "$TMP/std_py.bin" > "$TMP/std_py.log"
+node "$SCRIPTS/reassemble-exfil.mjs" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --out "$TMP/std_js.bin" > "$TMP/std_js.log"
+sed -E 's/(out=)[^ ]+/\1<OUT>/' "$TMP/std_py.log" > "$TMP/std_py.norm"
+sed -E 's/(out=)[^ ]+/\1<OUT>/' "$TMP/std_js.log" > "$TMP/std_js.norm"
+cmp -s "$TMP/std_py.norm" "$TMP/std_js.norm" || {
+  echo "FAIL: reassemble-exfil stdout 不一致" >&2
+  diff "$TMP/std_py.norm" "$TMP/std_js.norm" >&2
+  exit 1
+}
+echo "   ok  stdout 一致"
+
 echo "全部通过"
