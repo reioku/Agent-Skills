@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Rebuild an exfiltration payload from ordered capture fragments, then try common decode chains.
+
+Pure standard library (no third-party packages). Mirrors scripts/reassemble-exfil.mjs.
+
+Usage:
+  python3 reassemble-exfil.py --tsv chunks.tsv --key tcp.srcport --value http.file_data \\
+      --out out/exfil.bin --decode-chain --decode-out out/decoded
+  python3 reassemble-exfil.py --dir out/chunks --ext .bin --out out/exfil.bin --decode-chain
+"""
+
+import argparse
+import hashlib
+import os
+import re
+import sys
+
+HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+B64_RE = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
+B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+
+
+def natural_key(value):
+    parts = re.findall(r"\d+|\D+", str(value))
+    return [int(p) if p.isdigit() else p for p in parts]
+
+
+def decode_chain(buf):
+    """Breadth-first decode attempts. Returns list of (label, bytes, depth)."""
+    out = [("raw", buf, 0)]
+    seen = {buf}
+    frontier = [(buf, "raw")]
+    for depth in range(1, 4):
+        if not frontier:
+            break
+        nxt = []
+        for data, label in frontier:
+            text = data.decode("latin-1")
+            compact = re.sub(r"\s+", "", text)
+            tries = []
+            if len(compact) > 4 and len(compact) % 2 == 0 and HEX_RE.match(compact):
+                tries.append(("hex", bytes.fromhex(compact)))
+            if len(compact) > 8 and len(compact) % 4 == 0 and B64_RE.match(compact):
+                try:
+                    tries.append(("base64", __import__("base64").b64decode(compact, validate=True)))
+                except Exception:
+                    pass
+            if len(compact) > 8 and len(compact) % 4 == 0 and B64URL_RE.match(compact):
+                try:
+                    tries.append(("base64url", __import__("base64").urlsafe_b64decode(compact)))
+                except Exception:
+                    pass
+            for kind, decoded in tries:
+                if decoded in seen:
+                    continue
+                seen.add(decoded)
+                item = (label + "__" + kind, decoded, depth)
+                out.append(item)
+                nxt.append((decoded, item[0]))
+        frontier = nxt
+    return out
+
+
+def preview(buf, limit=240):
+    text = buf.decode("latin-1")
+    text = "".join(ch if (32 <= ord(ch) <= 126 or ch in "\r\n\t") else "." for ch in text)
+    return text[:limit]
+
+
+def printable_ratio(buf):
+    if not buf:
+        return 0.0
+    ok = sum(1 for b in buf if (32 <= b <= 126) or b in (9, 10, 13))
+    return ok / len(buf)
+
+
+def safe_name(label):
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", label)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(add_help=True, description="Reassemble and decode exfil fragments")
+    ap.add_argument("--tsv")
+    ap.add_argument("--dir")
+    ap.add_argument("--key")
+    ap.add_argument("--value")
+    ap.add_argument("--ext")
+    ap.add_argument("--out")
+    ap.add_argument("--separator", default="")
+    ap.add_argument("--sort", choices=["asc", "desc"], default="asc")
+    ap.add_argument("--no-header", action="store_true")
+    ap.add_argument("--keep-empty", action="store_true")
+    ap.add_argument("--decode-chain", action="store_true")
+    ap.add_argument("--decode-out")
+    ap.add_argument("--pick")
+    args = ap.parse_args(argv)
+
+    if not args.tsv and not args.dir:
+        ap.error("one of --tsv or --dir is required")
+
+    pieces = []
+    if args.tsv:
+        with open(args.tsv, "r", encoding="utf-8", errors="replace") as fh:
+            lines = [ln for ln in fh.read().splitlines() if ln.strip() != ""]
+        if not lines:
+            print("error: tsv is empty", file=sys.stderr)
+            return 1
+        header = None
+        body = lines
+        if not args.no_header:
+            header = [h.strip() for h in lines[0].split("\t")]
+            body = lines[1:]
+        if header is None:
+            print("error: tsv has no header; pass --no-header with numeric column order", file=sys.stderr)
+            return 1
+        try:
+            key_idx = [h.lower() for h in header].index(args.key.lower())
+            val_idx = [h.lower() for h in header].index(args.value.lower())
+        except ValueError:
+            print("error: column not found. header=%r key=%s value=%s" % (header, args.key, args.value), file=sys.stderr)
+            return 1
+        rows = []
+        for line in body:
+            cols = line.split("\t")
+            key = cols[key_idx].strip() if key_idx < len(cols) else ""
+            val = cols[val_idx] if val_idx < len(cols) else ""
+            if args.keep_empty or val != "":
+                rows.append((key, val))
+        numeric = bool(rows) and all(k != "" and k.replace(".", "", 1).isdigit() for k, _ in rows)
+        if numeric:
+            rows.sort(key=lambda r: float(r[0]), reverse=(args.sort == "desc"))
+        else:
+            rows.sort(key=lambda r: natural_key(r[0]), reverse=(args.sort == "desc"))
+        pieces = [v.encode("utf-8") for _, v in rows]
+        print("source=%s rows=%d sortedBy=%s:%s" % (args.tsv, len(rows), "numeric" if numeric else "natural", args.key))
+    else:
+        names = [n for n in os.listdir(args.dir) if os.path.isfile(os.path.join(args.dir, n))]
+        if args.ext:
+            names = [n for n in names if n.lower().endswith(args.ext.lower())]
+        names.sort(key=natural_key)
+        pieces = []
+        for n in names:
+            with open(os.path.join(args.dir, n), "rb") as fh:
+                pieces.append(fh.read())
+        print("source=%s files=%d" % (args.dir, len(names)))
+
+    sep = args.separator.encode("utf-8") if args.separator else b""
+    joined = b""
+    for i, piece in enumerate(pieces):
+        joined += piece
+        if sep and i < len(pieces) - 1:
+            joined += sep
+
+    out_path = args.out or "exfil.bin"
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(out_path, "wb") as fh:
+        fh.write(joined)
+    digest = hashlib.sha256(joined).hexdigest()
+    print("out=%s bytes=%d sha256=%s" % (out_path, len(joined), digest))
+    print("printableRatio=%.3f" % printable_ratio(joined))
+
+    if args.decode_chain:
+        candidates = decode_chain(joined)
+        candidates.sort(key=lambda c: (c[2], -printable_ratio(c[1])))
+        print("--- decode chain (depth 0 = raw, deepest = most decoded layer) ---")
+        for label, data, depth in candidates:
+            print("[depth %d] %s bytes=%d printableRatio=%.3f" % (depth, label, len(data), printable_ratio(data)))
+            print("  " + preview(data).replace("\n", " "))
+            if args.decode_out and (not args.pick or label == args.pick):
+                os.makedirs(args.decode_out, exist_ok=True)
+                fp = os.path.join(args.decode_out, safe_name(label) + ".bin")
+                with open(fp, "wb") as fh:
+                    fh.write(data)
+                print("  wrote=" + fp)
+        if args.pick and not any(c[0] == args.pick for c in candidates):
+            print("error: pick label not found: %s" % args.pick, file=sys.stderr)
+            return 1
+        if candidates:
+            print("deepestCandidate=" + candidates[-1][0])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

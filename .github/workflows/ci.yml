@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python 语法
+        run: |
+          set -e
+          for f in $(git ls-files '*.py'); do python -m py_compile "$f"; done
+
+      - name: Node 语法
+        run: |
+          set -e
+          for f in $(git ls-files '*.mjs'); do node --check "$f"; done
+
+      - name: Shell 语法
+        run: |
+          set -e
+          for f in $(git ls-files '*.sh'); do bash -n "$f"; done
+
+      - name: 双实现一致性
+        run: bash tests/parity.sh

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# gen_report.sh — 报告生成包装器
+# 用法: bash gen_report.sh <域名> [输出目录]
+# 配置: PYTHON_BIN (默认 python3), RECON_ROOT (默认脚本上两级/recon)
+DOMAIN="${1:-}"
+if [ -z "$DOMAIN" ]; then
+  echo "用法: bash gen_report.sh <域名> [输出目录]"
+  exit 1
+fi
+shift
+PYTHON="${PYTHON_BIN:-python3}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+GEN="$HERE/gen_report.py"
+
+# Git Bash 的 /d/ 路径 Python 不认,转成 D:\ 形式
+to_win() {
+  local p="$1"
+  if [[ "$p" == /d/* ]]; then
+    echo "D:\\${p#/d/}" | tr '/' '\\'
+  else
+    echo "$p"
+  fi
+}
+
+if [ $# -gt 0 ]; then
+  OUTDIR="$(to_win "$1")"
+  exec "$PYTHON" "$GEN" "$DOMAIN" "$OUTDIR"
+else
+  exec "$PYTHON" "$GEN" "$DOMAIN"
+fi

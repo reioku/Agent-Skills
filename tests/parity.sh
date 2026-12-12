@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# 双实现一致性校验:Python 与 Node 两套脚本在同一输入下必须产出逐字节相同的文件。
+# README 与 references 里"输出逐字节一致"这句话由本脚本保证。
+#
+# 用法(在仓库任意位置执行均可):
+#   bash tests/parity.sh
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPTS="$HERE/../skills/network-traffic-forensics/scripts"
+
+if command -v python3 >/dev/null 2>&1; then PY=python3
+elif command -v python >/dev/null 2>&1; then PY=python
+else echo "需要在 PATH 里找到 python3 或 python" >&2; exit 1; fi
+
+command -v node >/dev/null 2>&1 || { echo "需要在 PATH 里找到 node" >&2; exit 1; }
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# 合成夹具:已知明文 + 8 字节重复密钥 XOR 得到密文,再拆成 6 个 hex 分片。
+"$PY" - "$TMP" <<'PY'
+import pathlib, sys
+
+d = pathlib.Path(sys.argv[1])
+key = b"50746829"
+pt = b"CONF-2026-12-01|flag{parity_check}"
+ct = bytes(b ^ key[i % len(key)] for i, b in enumerate(pt))
+
+(d / "prefix_hex.txt").write_text(b"CONF-2026-12-01|".hex(), encoding="ascii")
+(d / "ct.bin").write_bytes(ct)
+
+h = ct.hex()
+rows = ["tcp.srcport\thttp.file_data"]
+for i in range(0, len(h), 24):
+    rows.append("500%02d\t%s" % (i // 24, h[i:i + 24]))
+(d / "chunks.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+PY
+
+echo "== reassemble-exfil:python vs node =="
+"$PY" "$SCRIPTS/reassemble-exfil.py" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --out "$TMP/py.bin" --decode-chain --decode-out "$TMP/py_dec" > "$TMP/py.log"
+node "$SCRIPTS/reassemble-exfil.mjs" \
+    --tsv "$TMP/chunks.tsv" --key tcp.srcport --value http.file_data \
+    --out "$TMP/js.bin" --decode-chain --decode-out "$TMP/js_dec" > "$TMP/js.log"
+
+cmp -s "$TMP/py.bin" "$TMP/js.bin" || { echo "FAIL: exfil.bin 不一致" >&2; exit 1; }
+diff -r "$TMP/py_dec" "$TMP/js_dec" >/dev/null || {
+  echo "FAIL: 解码链条产物不一致" >&2
+  diff -r "$TMP/py_dec" "$TMP/js_dec" >&2
+  exit 1
+}
+echo "   ok  sha256=$(sha256sum "$TMP/py.bin" | cut -d' ' -f1)"
+
+echo "== xor-decrypt:python vs node =="
+"$PY" "$SCRIPTS/xor-decrypt.py" \
+    --known-plaintext-hex "$(cat "$TMP/prefix_hex.txt")" \
+    --cipher "$TMP/ct.bin" --out "$TMP/py.txt" > "$TMP/pyx.log"
+node "$SCRIPTS/xor-decrypt.mjs" \
+    --known-plaintext-hex "$(cat "$TMP/prefix_hex.txt")" \
+    --cipher "$TMP/ct.bin" --out "$TMP/js.txt" > "$TMP/jsx.log"
+
+cmp -s "$TMP/py.txt" "$TMP/js.txt" || { echo "FAIL: 解密产物不一致" >&2; exit 1; }
+grep -q 'flag{parity_check}' "$TMP/py.txt" || { echo "FAIL: 明文未还原" >&2; exit 1; }
+echo "   ok  sha256=$(sha256sum "$TMP/py.txt" | cut -d' ' -f1)"
+
+echo "全部通过"

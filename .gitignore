@@ -1,0 +1,22 @@
+out/
+reg/
+pyout/
+nodeout/
+recon/
+*.zip
+*.pcap
+*.pcapng
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 密钥/扫描结果兜底,别误提交
+.env
+.env.*
+*.key
+*.pem
+secrets*
+*.log

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Derive a repeating XOR key from known plaintext and decrypt a ciphertext buffer.
+
+Pure standard library (no third-party packages). Mirrors scripts/xor-decrypt.mjs.
+
+Usage:
+  python3 xor-decrypt.py --known-plaintext-file prefix.bin --cipher ct.bin --out pt.bin
+  python3 xor-decrypt.py --known-plaintext "CONF-2026-12-01|" --cipher ct.bin --key-length 8
+"""
+
+import argparse
+import hashlib
+import os
+import re
+import sys
+
+
+def printable_ratio(buf):
+    if not buf:
+        return 0.0
+    ok = sum(1 for b in buf if (32 <= b <= 126) or b in (9, 10, 13))
+    return ok / len(buf)
+
+
+def preview(buf, limit=240):
+    text = buf.decode("latin-1")
+    text = "".join(ch if (32 <= ord(ch) <= 126 or ch in "\r\n\t") else "." for ch in text)
+    return text[:limit]
+
+
+def xor_with_key(buf, key):
+    kl = len(key)
+    return bytes(b ^ key[i % kl] for i, b in enumerate(buf))
+
+
+def detect_period(derived, max_period=None):
+    """Smallest p such that derived[i] == derived[i % p] for all i."""
+    limit = len(derived) if not max_period else min(len(derived), max_period)
+    for p in range(1, limit + 1):
+        if all(derived[i] == derived[i % p] for i in range(p, len(derived))):
+            return p
+    return None
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(add_help=True, description="Known-plaintext XOR key derivation")
+    ap.add_argument("--known-plaintext")
+    ap.add_argument("--known-plaintext-file")
+    ap.add_argument("--known-plaintext-hex")
+    ap.add_argument("--cipher", required=True)
+    ap.add_argument("--key-length", type=int)
+    ap.add_argument("--out")
+    ap.add_argument("--max-length", type=int, default=64)
+    ap.add_argument("--no-print-key", action="store_true")
+    args = ap.parse_args(argv)
+
+    plain = b""
+    if args.known_plaintext_file:
+        with open(args.known_plaintext_file, "rb") as fh:
+            plain = fh.read()
+    elif args.known_plaintext_hex:
+        plain = bytes.fromhex(re.sub(r"\s+", "", args.known_plaintext_hex))
+    elif args.known_plaintext is not None:
+        plain = args.known_plaintext.encode("utf-8")
+
+    if not plain:
+        print("error: known plaintext is empty; cannot derive a key", file=sys.stderr)
+        return 1
+
+    with open(args.cipher, "rb") as fh:
+        cipher = fh.read()
+    if not cipher:
+        print("error: ciphertext is empty", file=sys.stderr)
+        return 1
+
+    span = min(len(plain), len(cipher))
+    derived = bytes(cipher[i] ^ plain[i] for i in range(span))
+
+    if args.key_length:
+        if len(plain) < args.key_length:
+            print("error: known plaintext (%d bytes) is shorter than --key-length %d; supply more known plaintext" % (len(plain), args.key_length), file=sys.stderr)
+            return 1
+        key = derived[:args.key_length]
+    else:
+        period = detect_period(derived, args.max_length)
+        if period is None:
+            print("error: no repeating period found in the derived key bytes; pass --key-length explicitly", file=sys.stderr)
+            return 1
+        key = derived[:period]
+        ratio = printable_ratio(xor_with_key(cipher, key))
+        print("detectedKeyLength=%d derivedKeyBytes=%d printableRatio=%.3f" % (period, len(derived), ratio))
+        if len(derived) < period * 2:
+            print("warning: known plaintext covers less than 2 key periods, the detected length may be a divisor of the true key length")
+
+    decrypted = xor_with_key(cipher, key)
+    if not args.no_print_key:
+        print("keyHex=" + key.hex())
+        print("keyAscii=" + preview(key))
+    print("cipherBytes=%d printableRatio=%.3f" % (len(cipher), printable_ratio(decrypted)))
+    print("sha256=" + hashlib.sha256(decrypted).hexdigest())
+    print("preview: " + preview(decrypted).replace("\n", " "))
+    if args.out:
+        parent = os.path.dirname(os.path.abspath(args.out))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(args.out, "wb") as fh:
+            fh.write(decrypted)
+        print("out=" + args.out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,183 @@
+#!/usr/bin/env node
+// Rebuild an exfiltration payload from ordered capture fragments, then try common decode chains.
+// Usage:
+//   node reassemble-exfil.mjs --tsv chunks.tsv --key tcp.srcport --value http.file_data --out exfil.bin --decode-chain
+//   node reassemble-exfil.mjs --dir out/chunks --ext .bin --out exfil.bin --decode-chain
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+
+function parseArgs(argv) {
+  const args = { sort: "asc", decodeChain: false, keepEmpty: false, separator: "" };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    const next = () => argv[++i];
+    if (a === "--tsv") args.tsv = next();
+    else if (a === "--dir") args.dir = next();
+    else if (a === "--key") args.key = next();
+    else if (a === "--value") args.value = next();
+    else if (a === "--ext") args.ext = next();
+    else if (a === "--out") args.out = next();
+    else if (a === "--separator") args.separator = next();
+    else if (a === "--sort") args.sort = next();
+    else if (a === "--no-header") args.noHeader = true;
+    else if (a === "--keep-empty") args.keepEmpty = true;
+    else if (a === "--decode-chain") args.decodeChain = true;
+    else if (a === "--decode-out") args.decodeOut = next();
+    else if (a === "--pick") args.pick = next();
+    else if (a === "--help" || a === "-h") args.help = true;
+    else { console.error("Unknown argument: " + a); process.exit(1); }
+  }
+  return args;
+}
+
+function naturalCompare(a, b) {
+  const re = /(\d+)|(\D+)/g;
+  const ax = String(a).match(re) || [];
+  const bx = String(b).match(re) || [];
+  for (let i = 0; i < Math.max(ax.length, bx.length); i += 1) {
+    const x = ax[i];
+    const y = bx[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xn = /^\d+$/.test(x);
+    const yn = /^\d+$/.test(y);
+    if (xn && yn) {
+      const d = Number(x) - Number(y);
+      if (d !== 0) return d;
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+function decodeChain(buf) {
+  const out = [{ label: "raw", data: buf, depth: 0 }];
+  const seen = new Set([buf.toString("base64")]);
+  let frontier = [out[0]];
+  for (let depth = 1; depth <= 3 && frontier.length > 0; depth += 1) {
+    const next = [];
+    for (const c of frontier) {
+      const t = c.data.toString("latin1").replace(/\s+/g, "");
+      const tries = [];
+      if (t.length > 4 && t.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(t)) tries.push(["hex", Buffer.from(t, "hex")]);
+      if (t.length > 8 && t.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(t)) tries.push(["base64", Buffer.from(t, "base64")]);
+      if (t.length > 8 && t.length % 4 === 0 && /^[A-Za-z0-9_-]+={0,2}$/.test(t)) tries.push(["base64url", Buffer.from(t, "base64url")]);
+      for (const [kind, data] of tries) {
+        const sig = data.toString("base64");
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        const item = { label: c.label + "__" + kind, data, depth };
+        out.push(item);
+        next.push(item);
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+function preview(buf) {
+  const s = buf.toString("latin1").replace(/[^\x20-\x7e\r\n\t]/g, ".");
+  return s.slice(0, 240);
+}
+
+function printableRatio(buf) {
+  if (buf.length === 0) return 0;
+  let ok = 0;
+  for (const b of buf) {
+    if ((b >= 32 && b <= 126) || b === 9 || b === 10 || b === 13) ok += 1;
+  }
+  return ok / buf.length;
+}
+
+const args = parseArgs(process.argv.slice(2));
+if (args.help || (!args.tsv && !args.dir)) {
+  console.log("Usage: node reassemble-exfil.mjs --tsv <file> --key <col> --value <col> [--out <file>] [--sort asc|desc] [--separator <s>] [--decode-chain] [--decode-out <dir>]");
+  console.log("       node reassemble-exfil.mjs --dir <dir> [--ext <ext>] [--out <file>] [--decode-chain]");
+  process.exit(args.help ? 0 : 1);
+}
+
+const pieces = [];
+let source = "";
+if (args.tsv) {
+  const raw = fs.readFileSync(args.tsv, "utf8");
+  const rawLines = raw.split(/\r?\n/).filter((l) => l.length > 0);
+  let header = null;
+  let body = rawLines;
+  if (!args.noHeader) {
+    header = rawLines[0].split("\t").map((h) => h.trim());
+    body = rawLines.slice(1);
+  }
+  source = args.tsv;
+  if (!header) {
+    console.error("TSV has no header; add a header row or pass --no-header with numeric column order");
+    process.exit(1);
+  }
+  const keyIdx = header.findIndex((h) => h.toLowerCase() === String(args.key).toLowerCase());
+  const valIdx = header.findIndex((h) => h.toLowerCase() === String(args.value).toLowerCase());
+  if (keyIdx < 0 || valIdx < 0) {
+    console.error("Column not found. header=" + JSON.stringify(header) + " key=" + args.key + " value=" + args.value);
+    process.exit(1);
+  }
+  const rows = body.map((line) => {
+    const cols = line.split("\t");
+    return { key: (cols[keyIdx] || "").trim(), value: cols[valIdx] === undefined ? "" : cols[valIdx] };
+  }).filter((r) => args.keepEmpty || r.value !== "");
+  const allNumeric = rows.length > 0 && rows.every((r) => r.key !== "" && !Number.isNaN(Number(r.key)));
+  rows.sort((a, b) => {
+    const c = allNumeric ? Number(a.key) - Number(b.key) : naturalCompare(a.key, b.key);
+    return args.sort === "desc" ? -c : c;
+  });
+  for (const r of rows) pieces.push(Buffer.from(r.value, "utf8"));
+  console.log("source=" + source + " rows=" + rows.length + " sortedBy=" + (allNumeric ? "numeric" : "natural") + ":" + args.key);
+} else {
+  const files = fs.readdirSync(args.dir).filter((f) => {
+    const st = fs.statSync(path.join(args.dir, f));
+    if (!st.isFile()) return false;
+    return args.ext ? f.toLowerCase().endsWith(String(args.ext).toLowerCase()) : true;
+  }).sort(naturalCompare);
+  source = args.dir;
+  for (const f of files) pieces.push(fs.readFileSync(path.join(args.dir, f)));
+  console.log("source=" + source + " files=" + files.length);
+}
+
+let joined = Buffer.concat(pieces);
+if (args.separator && pieces.length > 1) {
+  const sep = Buffer.from(args.separator);
+  const parts = [];
+  for (let i = 0; i < pieces.length; i += 1) {
+    parts.push(pieces[i]);
+    if (i < pieces.length - 1) parts.push(sep);
+  }
+  joined = Buffer.concat(parts);
+}
+const outPath = args.out || "exfil.bin";
+fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+fs.writeFileSync(outPath, joined);
+const sha = crypto.createHash("sha256").update(joined).digest("hex");
+console.log("out=" + outPath + " bytes=" + joined.length + " sha256=" + sha);
+console.log("printableRatio=" + printableRatio(joined).toFixed(3));
+
+if (args.decodeChain) {
+  const candidates = decodeChain(joined);
+  candidates.sort((x, y) => (x.depth - y.depth) || (printableRatio(y.data) - printableRatio(x.data)));
+  console.log("--- decode chain (depth 0 = raw, deepest = most decoded layer) ---");
+  for (const c of candidates) {
+    console.log("[depth " + c.depth + "] " + c.label + " bytes=" + c.data.length + " printableRatio=" + printableRatio(c.data).toFixed(3));
+    console.log("  " + preview(c.data).replace(/\n/g, " "));
+    if (args.decodeOut && (!args.pick || c.label === args.pick)) {
+      fs.mkdirSync(args.decodeOut, { recursive: true });
+      const fp = path.join(args.decodeOut, c.label.replace(/[^A-Za-z0-9_.-]/g, "_") + ".bin");
+      fs.writeFileSync(fp, c.data);
+      console.log("  wrote=" + fp);
+    }
+  }
+  if (args.pick && !candidates.some((c) => c.label === args.pick)) {
+    console.error("pick label not found: " + args.pick);
+    process.exit(1);
+  }
+  const deepest = candidates[candidates.length - 1];
+  if (deepest) console.log("deepestCandidate=" + deepest.label);
+}

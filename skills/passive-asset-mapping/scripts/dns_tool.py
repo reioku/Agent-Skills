@@ -1,0 +1,199 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""通用 DNS 查询工具：把 dns_parse / subdomain_scan / dns_baseline / dns_full 合并为一个接受域名参数的工具。
+
+子命令：
+  resolve   <域名> [子域...]   解析 A/AAAA，裸词自动补全目标域名
+  scan      <域名>            160 词字典批量子域查询
+  baseline  <域名...>         根域全类型记录 (A/AAAA/NS/MX/SOA/TXT/CAA + DMARC)
+  ptr       <IP...>           反向解析 PTR
+  reverse   <IP...>           ptr 的别名
+  txt       <名称...>         查询任意名称的 TXT 记录 (SPF/DMARC 等)
+
+所有 nslookup 输出按 GBK 解码，只解析"名称:"之后的答案段，避免把 DNS 服务器自身的 fe80::1 当作结果。
+"""
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+IP_RE = re.compile(
+    r"^\s*(?:Address(?:es)?:\s*)?"
+    r"(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,})\s*$"
+)
+
+WORDS = """
+www web main index home portal portal2 eportal
+jw jwxt jwgl jiaowu edu jwc jwxt2 xt nginx
+zs zsjy zsb zhaosheng admissions zsxx
+xxgk xxgk2 info news xw xwzx tzgg notice
+oa office oa2 seeyon cw cwc caiwu finance
+xsc xsb xuesheng student xs xsh yx yxw
+lib library ts tsjy tushuguan opac
+mail mail2 email exmail mx pop smtp
+vpn webvpn vpn2 sslvpn wg dzwl
+cas sso auth login unified uaa passport idp
+kczx kc ks exam jxpgzx jxpg
+netedu net network wl xyh xyk xy
+gjj hqc qj jgh bgs party tuan
+jg dwbgs marx jjh hmxy szpjzx tyxy
+jszy sjc jsfzzx tzb ccyjy xzfy fxy
+yjs yjsc yj yjsxy sfw
+zb zbb bidding cg cgbuy
+jxjy cj cjxy jxjyxy
+web2 new old test temp dev beta demo
+ftp download file files img image cdn static
+dns dns1 dns2 ns ns1 ns2
+monitor nms zabbix nagios
+git gitlab svn
+api app mobile wap m
+sso2 sap hr rsj rsc ky kyc
+yxt ykt xgxt xgb jxjy sx sxx
+""".split()
+
+
+def nslookup(name, rtype=None, timeout=10):
+    """返回解码后的行列表。"""
+    cmd = ["nslookup"]
+    if rtype:
+        cmd += ["-type=" + rtype]
+    cmd.append(name)
+    try:
+        raw = subprocess.run(cmd, capture_output=True, timeout=timeout).stdout
+    except Exception:
+        return []
+    return raw.decode("gbk", "replace").replace("\r", "").split("\n")
+
+
+def answers(lines):
+    """只取"名称:"/"Name:"之后的答案段 IP 与 text。"""
+    start = None
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("名称:") or s.startswith("Name:"):
+            start = i + 1
+            break
+    if start is None:
+        return []
+    out = []
+    for line in lines[start:]:
+        s = line.strip()
+        m = IP_RE.match(line)
+        if m:
+            out.append(m.group(1))
+        elif s.startswith("text =") or s.startswith('"v=spf') or s.startswith('"v=DMARC'):
+            out.append(s)
+        elif s and not line.startswith((" ", "\t")) and not s.startswith("名称"):
+            break
+    return out
+
+
+def resolve_one(name):
+    return name, answers(nslookup(name))
+
+
+def cmd_resolve(domain, subs):
+    if not subs:
+        subs = ["www", "mail", "oa", "jw", "zs", "dns1", "dns2"]
+    print("=== 解析 %s ===" % domain)
+    for token in subs:
+        fqdn = token if "." in token else token + "." + domain
+        ips = answers(nslookup(fqdn))
+        print("%-36s %s" % (fqdn, "  ".join(ips) if ips else "(无 A/AAAA)"))
+
+
+def cmd_scan(domain):
+    hosts = [w + "." + domain for w in sorted(set(WORDS))]
+    print("=== 扫描 %s 共 %d 个子域 ===" % (domain, len(hosts)))
+    found = []
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        for host, ips in ex.map(resolve_one, hosts):
+            if ips:
+                found.append((host, ips))
+    for host, ips in sorted(found):
+        print("%-40s %s" % (host, "  ".join(ips)))
+    print()
+    print("命中 %d / %d" % (len(found), len(hosts)))
+
+
+def raw_answer_lines(lines):
+    """对 NS/MX/SOA/TXT 等不带"名称:"行的记录，取第一个 ":" 之后的答案段。"""
+    out = []
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("服务器:") or s.startswith("Server:") or s.startswith("Address:"):
+            continue
+        if s.startswith("非权威应答") or s.startswith("Non-authoritative"):
+            continue
+        if s.startswith("***"):
+            continue
+        out.append(s)
+    return out
+
+
+def cmd_baseline(domains):
+    for d in domains:
+        print("=" * 70)
+        print("DOMAIN:", d)
+        for t in ["A", "AAAA", "NS", "MX", "SOA", "TXT", "CAA"]:
+            lines = nslookup(d, t)
+            if t in ("A", "AAAA"):
+                res = answers(lines)
+                print("--- %-5s %s ---" % (t, d))
+                print("  " + (" | ".join(res) if res else "(空)"))
+            else:
+                res = raw_answer_lines(lines)
+                print("--- %-5s %s ---" % (t, d))
+                for r in res:
+                    print("  " + r)
+                if not res:
+                    print("  (空/被CNAME遮蔽/不支持)")
+        res = answers(nslookup("_dmarc." + d, "TXT"))
+        print("--- DMARC %s ---" % d)
+        print("  " + (" | ".join(res) if res else "(空)"))
+
+
+def cmd_ptr(ips):
+    print("=== 反向解析 ===")
+    for ip in ips:
+        lines = nslookup(ip, "PTR")
+        names = []
+        for line in lines:
+            if "name =" in line.lower():
+                names.append(line.split("name =", 1)[1].strip())
+        print("%-40s %s" % (ip, "; ".join(names) if names else "(无 PTR)"))
+
+
+def cmd_txt(names):
+    print("=== TXT 记录 ===")
+    for n in names:
+        res = answers(nslookup(n, "TXT"))
+        print("%-40s %s" % (n, " | ".join(res) if res else "(空)"))
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(__doc__)
+        sys.exit(1)
+    cmd, target = sys.argv[1], sys.argv[2]
+    rest = sys.argv[3:]
+    if cmd == "resolve":
+        cmd_resolve(target, rest)
+    elif cmd == "scan":
+        cmd_scan(target)
+    elif cmd == "baseline":
+        cmd_baseline([target] + rest)
+    elif cmd in ("ptr", "reverse"):
+        cmd_ptr([target] + rest)
+    elif cmd == "txt":
+        cmd_txt([target] + rest)
+    else:
+        print("未知子命令: %s" % cmd)
+        print(__doc__)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
