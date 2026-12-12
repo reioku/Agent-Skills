@@ -31,6 +31,24 @@
   是否允许由使用者按授权自行判断。
 - 本仓库按 MIT 许可"按现状"提供,不附带任何担保。因使用造成的后果由使用者承担。
 
+## 仓库自身的防护
+
+公开仓库也有被投毒和误提交的风险,下面这些是**已经生效**的措施(不是计划):
+
+| 措施 | 现状 |
+|---|---|
+| 密钥扫描 + 推送保护 | Secret scanning 与 Push protection 均开启;命中时推送直接失败 |
+| 代码扫描 | CodeQL 默认配置(python / javascript / actions),每次推送与 PR 自动跑 |
+| `main` 分支规则集 | 禁止删除分支、禁止强推、改动必须走 PR、必须通过 `check` 且分支需与 main 同步(strict) |
+| CI 门槛 | 语法检查(Python/Node/Shell)+ frontmatter 规范 + 35 例单元测试 + 双实现一致性 |
+| 依赖更新 | Actions 钉到具体 commit SHA,Dependabot 每周提 PR 推动升级 |
+| 供应链提示 | `npx skills` 用法锁定版本,README 提示升级前自行审阅 |
+
+说明两点,避免误读:
+
+- Dependabot 的**安全更新**开关是关闭的:本仓库零第三方运行时依赖,没有可升级的漏洞依赖,开着也是空转。版本更新(上面的 actions 升级)是另一回事,一直在跑。
+- Secret scanning 的「非提供方模式」(识别自定义格式的凭据)与「有效性校验」当前不可用,只有提供方模式(云厂商、SaaS 的固定格式)。因此**通用口令、自定义 token 不会被自动拦住**,仍要靠 PR 自查清单人工确认。
+
 ## 已知的设计取舍
 
 - `skills/passive-asset-mapping`:不做 TCP/UDP 探测、不验证漏洞,但会发起 DNS 解析类查询
