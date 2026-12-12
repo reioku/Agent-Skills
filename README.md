@@ -36,6 +36,7 @@ agent-skills/                      ← 仓库根
 │   ├── plib.py                     ← 零依赖 pcap/IP/TCP/UDP/DNS/HTTP + lz4 + protobuf + SLS 解码
 │   └── README.md
 ├── docs/                           ← 说明性文档,不参与 skill 加载
+│   ├── DESIGN.md                   ← 设计决策与「为什么」(零依赖/双实现/资源上限等取舍)
 │   ├── workflow-intake.md          ← 从其它会话回收工作流的提示词
 │   ├── eval-example-with-skill.md  ← 评测样例:带 skill 一路
 │   └── eval-example-baseline.md    ← 评测样例:无 skill 基线
