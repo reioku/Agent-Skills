@@ -9,7 +9,6 @@ description: |
   on, or asks what happened on the wire during an incident window. Do NOT use it for
   website or app traffic analytics (GA4、埋点、PV/UV 指标), for deploying live capture or
   IDS on production links, or for pure pcap file-format questions.
-license: MIT
 metadata:
   version: 1.0.0
 ---
@@ -137,7 +136,7 @@ Get-FileHash -Algorithm SHA256 capture.pcap | Format-List | Out-File -Encoding U
 ## Examples
 
 输入:`capture.pcap`,怀疑内网主机 10.0.3.21 外传数据。
-输出:`out/report.md` 记录该主机向 `203.0.113.77:8080` 分 6 次 POST 十六进制分片,按 `tcp.srcport` 排序重组后经 Base64 解码得到 34 字节密文,用已知前缀推导出的 8 字节 XOR 密钥解密成功;`out/ioc.csv` 列出该 IP 与域名。
+输出:`out/report.md` 记录该主机向 `203.0.113.77:8080` 分 6 次 POST 十六进制分片,按 `tcp.srcport` 排序重组后经 Base64 解码得到 50 字节密文,用已知前缀推导出的 8 字节 XOR 密钥解密成功;`out/ioc.csv` 列出该 IP 与域名。
 
 ## 参考与许可
 
