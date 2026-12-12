@@ -95,6 +95,8 @@ node scripts/xor-decrypt.mjs --known-plaintext-file out/prefix.bin --cipher out/
 
 两套实现输出逐字节一致(同一 sha256),由仓库的 `tests/parity.sh` 在 CI 里校验。
 
+`xor-decrypt` 默认不打印密钥(密钥属敏感材料,默认输出容易进终端历史/截图/交付稿);要核对密钥时给两套实现都加 `--print-key`,旧命令里的 `--no-print-key` 仍然可用但已无作用。
+
 ## Termux(手机端分析)
 
 - `tcpdump` 在**主仓库**(4.99.7);`tshark` 在 **root-repo**(装 root-repo 本身要 root,但**读现成 pcap 不需要 root**)。

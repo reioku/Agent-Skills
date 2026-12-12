@@ -50,5 +50,8 @@ jobs:
       - name: SKILL.md frontmatter 校验
         run: python3 tests/lint_frontmatter.py
 
+      - name: 单元测试
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
       - name: 双实现一致性
         run: bash tests/parity.sh
