@@ -74,6 +74,10 @@ tshark -r capture.pcap -Y "tls.handshake.type == 1" -T fields \
 tshark -r capture.pcap -Y "ftp.request.command == \"USER\" || ftp.request.command == \"PASS\" || http.authorization" \
   -T fields -e ftp.request.arg -e http.authorization
 
+> 上面的命令输出的是**完整明文凭据**。这些是"抓出来看"的提取命令,输出只到屏幕;
+> 写进 `report.md` 时按 SKILL.md 的 Output contract 脱敏:只保留前 4 字符 + 长度 + SHA-256,
+> 不落盘完整值。
+
 # SMB2 文件名(外传/落地文件名)
 tshark -r capture.pcap -Y "smb2.cmd == 11" -T fields -e smb2.filename -e ip.src -e ip.dst
 ```

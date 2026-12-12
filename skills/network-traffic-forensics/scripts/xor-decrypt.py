@@ -101,6 +101,10 @@ def main(argv=None):
     span = min(len(plain), len(cipher))
     derived = bytes(cipher[i] ^ plain[i] for i in range(span))
 
+    if args.key_length is not None and args.key_length <= 0:
+        print("error: --key-length must be a positive integer, got %r" % args.key_length, file=sys.stderr)
+        return 1
+
     if args.key_length:
         if len(plain) < args.key_length:
             print("error: known plaintext (%d bytes) is shorter than --key-length %d; supply more known plaintext" % (len(plain), args.key_length), file=sys.stderr)

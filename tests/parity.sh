@@ -92,4 +92,30 @@ cmp -s "$TMP/py.txt" "$TMP/js.txt" || { echo "FAIL: 解密产物不一致" >&2; 
 grep -q 'flag{parity_check}' "$TMP/py.txt" || { echo "FAIL: 明文未还原" >&2; exit 1; }
 echo "   ok  sha256=$(sha "$TMP/py.txt")"
 
+echo "== reassemble-exfil 数字键分歧形态:python vs node =="
+# 覆盖 +5 / 1e3 / 0x10 / 前导零 / 小数 / 空串,这些形态曾在两版判定上分歧。
+# 修复后统一按「纯十进制整数/小数」判定,分歧键走自然排序,两版必须逐字节一致。
+"$PY" - "$TMP" <<'PY'
+import pathlib, sys
+d = pathlib.Path(sys.argv[1])
+# 每行 key 用会触发分歧的形态,value 用可区分的字母,验证排序顺序一致
+rows = ["key\tvalue"]
+for k, v in [("+5", "A"), ("1e3", "B"), ("0x10", "C"), ("007", "D"), ("1.5", "E"), ("", "F"), (" 12", "G")]:
+    rows.append("%s\t%s" % (k, v))
+(d / "edge_keys.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+PY
+"$PY" "$SCRIPTS/reassemble-exfil.py" \
+    --tsv "$TMP/edge_keys.tsv" --key key --value value \
+    --keep-empty --out "$TMP/edge_py.bin" > "$TMP/edge_py.log"
+node "$SCRIPTS/reassemble-exfil.mjs" \
+    --tsv "$TMP/edge_keys.tsv" --key key --value value \
+    --keep-empty --out "$TMP/edge_js.bin" > "$TMP/edge_js.log"
+cmp -s "$TMP/edge_py.bin" "$TMP/edge_js.bin" || {
+  echo "FAIL: 数字键分歧形态下重组顺序不一致" >&2
+  echo "  py=$(cat "$TMP/edge_py.bin")" >&2
+  echo "  js=$(cat "$TMP/edge_js.bin")" >&2
+  exit 1
+}
+echo "   ok  顺序=$(cat "$TMP/edge_py.bin")"
+
 echo "全部通过"

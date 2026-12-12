@@ -56,6 +56,12 @@ function naturalCompare(a, b) {
 const MAX_DECODE_BYTES = 32 * 1024 * 1024;
 const MAX_CANDIDATES = 512;
 
+// 数字键判定:纯十进制整数/小数,不含正负号、科学计数法、十六进制。
+// 必须与 .py 版 _DECIMAL_RE 完全一致,否则两版排序分歧、字节序不一致。
+function isDecimal(k) {
+  return /^\d+(?:\.\d+)?$/.test(k);
+}
+
 function decodeChain(buf) {
   const out = [{ label: "raw", data: buf, depth: 0 }];
   const seen = new Set([buf.toString("base64")]);
@@ -146,7 +152,7 @@ if (args.tsv) {
     const cols = line.split("\t");
     return { key: (cols[keyIdx] || "").trim(), value: cols[valIdx] === undefined ? "" : cols[valIdx] };
   }).filter((r) => args.keepEmpty || r.value !== "");
-  const allNumeric = rows.length > 0 && rows.every((r) => r.key !== "" && !Number.isNaN(Number(r.key)));
+  const allNumeric = rows.length > 0 && rows.every((r) => r.key !== "" && isDecimal(r.key));
   rows.sort((a, b) => {
     const c = allNumeric ? Number(a.key) - Number(b.key) : naturalCompare(a.key, b.key);
     return args.sort === "desc" ? -c : c;

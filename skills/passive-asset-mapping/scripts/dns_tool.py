@@ -107,20 +107,22 @@ def check_target(value):
 
 
 def nslookup(name, rtype=None, timeout=10):
-    """返回解码后的行列表。"""
+    """返回解码后的行列表。缺工具或调用异常时返回 None(而非空列表),
+    以便上层区分「环境不可用」与「查询成功但无记录」。"""
     if not check_target(name):
         return []
     if not NSLOOKUP:
         print("[错误] 找不到 nslookup,请先安装 DNS 工具(dnsutils / bind-utils)", file=sys.stderr)
-        return []
+        return None
     cmd = [NSLOOKUP]
     if rtype:
         cmd += ["-type=" + rtype]
     cmd.append(name)
     try:
         raw = subprocess.run(cmd, capture_output=True, timeout=timeout).stdout
-    except Exception:
-        return []
+    except Exception as e:
+        print("[错误] nslookup 调用失败: %s" % e, file=sys.stderr)
+        return None
     return decode_output(raw).replace("\r", "").split("\n")
 
 
@@ -148,7 +150,10 @@ def answers(lines):
 
 
 def resolve_one(name):
-    return name, answers(nslookup(name))
+    lines = nslookup(name)
+    if lines is None:
+        return name, None
+    return name, answers(lines)
 
 
 def cmd_resolve(domain, subs):
@@ -167,14 +172,19 @@ def cmd_scan(domain):
     hosts = [w + "." + domain for w in sorted(set(WORDS))]
     print("=== 扫描 %s 共 %d 个子域 ===" % (domain, len(hosts)))
     found = []
+    failed = 0
     with ThreadPoolExecutor(max_workers=12) as ex:
         for host, ips in ex.map(resolve_one, hosts):
-            if ips:
+            if ips is None:
+                failed += 1
+            elif ips:
                 found.append((host, ips))
     for host, ips in sorted(found):
         print("%-40s %s" % (host, "  ".join(ips)))
     print()
     print("命中 %d / %d" % (len(found), len(hosts)))
+    if failed:
+        print("[警告] %d 次查询因 nslookup 不可用/异常而失败,结果不完整" % failed, file=sys.stderr)
 
 
 def raw_answer_lines(lines):
@@ -241,6 +251,11 @@ def cmd_txt(names):
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
+        sys.exit(1)
+    # 环境级错误(工具缺失)必须先于任何子命令,以非 0 退出,
+    # 否则 recon.sh 会误把「环境不可用」当成「零命中/无记录」。
+    if not NSLOOKUP:
+        print("[错误] 找不到 nslookup,请先安装 DNS 工具(dnsutils / bind-utils)", file=sys.stderr)
         sys.exit(1)
     cmd, target = sys.argv[1], sys.argv[2]
     rest = sys.argv[3:]

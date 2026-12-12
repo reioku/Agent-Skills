@@ -23,5 +23,5 @@
 ## 使用提醒
 
 本库用于第一层解析。得出结论前请按 skill 的
-`references/falsifiable-criteria.md` 做合成 pcap 端到端自测,
+`../skills/network-traffic-forensics/references/falsifiable-criteria.md` 做合成 pcap 端到端自测,
 确认"没报错"不等于"解析对了"。

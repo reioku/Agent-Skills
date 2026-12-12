@@ -19,6 +19,9 @@ import sys
 HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 B64_RE = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
 B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+# 数字键判定:纯十进制整数/小数,不含正负号、科学计数法、十六进制。
+# 必须与 .mjs 版 _isDecimal 完全一致,否则两版排序分歧、字节序不一致。
+_DECIMAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
 
 def natural_key(value):
@@ -171,7 +174,10 @@ def main(argv=None):
             val = cols[val_idx] if val_idx < len(cols) else ""
             if args.keep_empty or val != "":
                 rows.append((key, val))
-        numeric = bool(rows) and all(k != "" and k.replace(".", "", 1).isdigit() for k, _ in rows)
+        # 数字键判定必须与 Node 版严格一致,否则两版重组顺序会分裂、字节序不一致。
+        # 只把「纯十进制整数/小数」当数字键(不含正负号/科学计数法/十六进制),
+        # 那些形态在分片序号场景里是异常值,应走自然排序。
+        numeric = bool(rows) and all(k != "" and _DECIMAL_RE.match(k) for k, _ in rows)
         if numeric:
             rows.sort(key=lambda r: float(r[0]), reverse=(args.sort == "desc"))
         else:

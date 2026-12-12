@@ -99,6 +99,7 @@ tshark -r capture.pcap -Y "telnet || rdp || mysql || redis || memcached" -T fiel
 ```
 
 - 明文协议的凭据是直接可用的事实,写进报告时按"已泄露凭据"处理并给出轮换建议,不要只当线索。
+- **脱敏**:上面命令输出的是完整凭据,只用于现场取证查看;写进 `report.md` 按 SKILL.md 的 Output contract 脱敏(前 4 字符 + 长度 + SHA-256),不落盘完整口令/令牌。
 - RDP/Telnet 的加密强度、MySQL 握手里的版本与认证插件,都能说明暴露面。
 
 ## 横向移动 vs 正常东西向

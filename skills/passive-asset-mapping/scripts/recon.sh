@@ -104,11 +104,17 @@ OUT="$ROOT/$DOMAIN"
 
 # 与 gen_report.py 等价的防线:拒绝把第三方资产数据输出到 skill 仓库内部,
 # 否则这些数据可能被 git add 误提交(本脚本最担心的泄露场景)。
+# 先做字符串层判定(不产生副作用),通过后再 mkdir;避免"路径非法时已留空目录"的副作用。
 if [ -d "$HERE/../../.." ]; then
   _REPO="$(cd "$HERE/../../.." && pwd -P)"
   _OUT_DIR="$(dirname "$OUT")"
-  mkdir -p "$_OUT_DIR" 2>/dev/null
-  _OUT_ABS="$(cd "$_OUT_DIR" 2>/dev/null && pwd -P || echo "$_OUT_DIR")"
+  # 用字符串拼接解析绝对路径(不依赖目录是否已存在);末尾补 / 统一前缀比较。
+  case "$_OUT_DIR" in
+    /*) _OUT_ABS="$_OUT_DIR" ;;
+    *)  _OUT_ABS="$(pwd -P)/$_OUT_DIR" ;;
+  esac
+  # 归一化 ./ 与 ../(纯字符串,不碰文件系统)
+  _OUT_ABS="$("$PYTHON" -c 'import os,sys; print(os.path.normpath(sys.argv[1]))' "$_OUT_ABS" 2>/dev/null || echo "$_OUT_ABS")"
   case "$_OUT_ABS/" in
     "$_REPO"/*|"$_REPO"/)
       echo "[错误] 输出目录不能位于 skill 仓库内部: $OUT" >&2
@@ -301,20 +307,14 @@ else
       -o "${tag}_certspotter.json" 2>"${tag}_certspotter.err"; then
       note_failure "Cert Spotter 查询 ($d, 见 ${tag}_certspotter.err)"
     fi
-    "$PYTHON" -c "
-import json,sys
-try:
-    d=json.load(open(sys.argv[1]))
-    print('记录数:',len(d))
-    subs=set()
-    for r in d:
-        ns=r.get('dns_names',[])
-        subs.update(n.lower() for n in ns)
-        print((r.get('not_before') or '?')[:10],'~',(r.get('not_after') or '?')[:10],'|',','.join(ns)[:120])
-    print('唯一域名(%d):'%len(subs),sorted(subs))
-except Exception as e:
-    print('ERR',e)
-" "${tag}_certspotter.json" | tee "${tag}_ct.txt"
+    # 解析交给独立脚本(不内联 python -c,符合 SKILL.md 自订规则);
+    # 脚本显式按 UTF-8 读 JSON,中文 Windows 下不会抛 UnicodeDecodeError。
+    if "$PYTHON" "$HERE/parse_ct.py" "${tag}_certspotter.json" > "${tag}_ct.txt" 2>"${tag}_parse_ct.err"; then
+      cat "${tag}_ct.txt"
+    else
+      note_failure "Cert Spotter 解析 ($d, 见 ${tag}_parse_ct.err)"
+      cat "${tag}_parse_ct.err" >&2
+    fi
   done
 fi
 echo
@@ -323,9 +323,15 @@ echo
 echo "============================================================"
 if [ "$FAILED" -eq 0 ]; then
   echo "数据收集完成,全部保存在: $OUT"
+  : > "$OUT/_failed_steps.txt"
 else
   echo "数据收集【不完整】,产物保存在: $OUT"
   echo "以下 $FAILED 个步骤失败,相关结论不可采信:"
+  # 把失败步骤落盘成状态文件,gen_report 读到后会在对应章节标注「数据缺失」,
+  # 避免独立运行时把「采集失败」误读成「零索引/无资产」。
+  {
+    for s in "${FAILED_STEPS[@]}"; do echo "  - $s"; done
+  } > "$OUT/_failed_steps.txt"
   for s in "${FAILED_STEPS[@]}"; do echo "  - $s"; done
   echo "警告:失败步骤产生的空文件 != 目标无资产。排查后再下结论。"
 fi
