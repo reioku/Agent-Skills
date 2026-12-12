@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // Derive a repeating XOR key from known plaintext and decrypt a ciphertext buffer.
+// The derived key is not printed by default (it is sensitive evidence); pass
+// --print-key to show keyHex/keyAscii. --no-print-key is kept for old command lines.
 // Usage:
 //   node xor-decrypt.mjs --known-plaintext "flag{" --cipher ct.bin --key-length 8 --out pt.bin
 //   node xor-decrypt.mjs --known-plaintext-file prefix.bin --cipher ct.bin --out pt.bin
+//   node xor-decrypt.mjs --known-plaintext-file prefix.bin --cipher ct.bin --print-key
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
 function parseArgs(argv) {
-  const args = { keyLength: null, printKey: true, maxLength: 64 };
+  const args = { keyLength: null, printKey: false, maxLength: 64 };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const next = () => argv[++i];
@@ -19,6 +22,7 @@ function parseArgs(argv) {
     else if (a === "--key-length") args.keyLength = Number(next());
     else if (a === "--out") args.out = next();
     else if (a === "--max-length") args.maxLength = Number(next());
+    else if (a === "--print-key") args.printKey = true;
     else if (a === "--no-print-key") args.printKey = false;
     else if (a === "--help" || a === "-h") args.help = true;
     else { console.error("Unknown argument: " + a); process.exit(1); }
@@ -47,7 +51,7 @@ function xorWithKey(buf, key) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help || !args.cipher) {
-  console.log("Usage: node xor-decrypt.mjs --known-plaintext <text> --cipher <file> [--key-length N] [--out <file>] [--max-length 64]");
+  console.log("Usage: node xor-decrypt.mjs --known-plaintext <text> --cipher <file> [--key-length N] [--out <file>] [--max-length 64] [--print-key]");
   console.log("       node xor-decrypt.mjs --known-plaintext-file <file> --cipher <file> [--out <file>]");
   process.exit(args.help ? 0 : 1);
 }

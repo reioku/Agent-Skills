@@ -6,6 +6,9 @@ Pure standard library (no third-party packages). Mirrors scripts/xor-decrypt.mjs
 Usage:
   python3 xor-decrypt.py --known-plaintext-file prefix.bin --cipher ct.bin --out pt.bin
   python3 xor-decrypt.py --known-plaintext "CONF-2026-12-01|" --cipher ct.bin --key-length 8
+
+The derived key is not printed by default (it is sensitive evidence). Add --print-key
+when you actually need to read the key in the terminal or quote it in a report.
 """
 
 import argparse
@@ -51,7 +54,10 @@ def main(argv=None):
     ap.add_argument("--key-length", type=int)
     ap.add_argument("--out")
     ap.add_argument("--max-length", type=int, default=64)
-    ap.add_argument("--no-print-key", action="store_true")
+    # 密钥本身就是敏感材料:默认不打印,避免随手进入终端历史、截图或交付报告。
+    # --no-print-key 保留为兼容旧命令的空开关(默认已不打印)。
+    ap.add_argument("--print-key", action="store_true", help="把推导出的 keyHex/keyAscii 打印到 stdout")
+    ap.add_argument("--no-print-key", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     plain = b""
@@ -93,7 +99,7 @@ def main(argv=None):
             print("warning: known plaintext covers less than 2 key periods, the detected length may be a divisor of the true key length")
 
     decrypted = xor_with_key(cipher, key)
-    if not args.no_print_key:
+    if args.print_key:
         print("keyHex=" + key.hex())
         print("keyAscii=" + preview(key))
     print("cipherBytes=%d printableRatio=%.3f" % (len(cipher), printable_ratio(decrypted)))

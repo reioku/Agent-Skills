@@ -200,14 +200,14 @@ deepestCandidate=raw__hex__base64
 ```powershell
 [System.IO.File]::WriteAllBytes('out/prefix.bin', [System.Text.Encoding]::ASCII.GetBytes('CONF-2026-12-01|'))
 
-# 路径 A:按情报线索指定密钥长度 8
-node 'skills/network-traffic-forensics/scripts/xor-decrypt.mjs' --known-plaintext-file out/prefix.bin --cipher out/decoded/raw__hex__base64.bin --key-length 8 --out out/plain.txt
+# 路径 A:按情报线索指定密钥长度 8(加 --print-key 才把密钥打到屏幕上,脚本默认不打印)
+node 'skills/network-traffic-forensics/scripts/xor-decrypt.mjs' --known-plaintext-file out/prefix.bin --cipher out/decoded/raw__hex__base64.bin --key-length 8 --out out/plain.txt --print-key
 
 # 路径 B:不指定 --key-length,让脚本自动检测周期(交叉验证)
-node 'skills/network-traffic-forensics/scripts/xor-decrypt.mjs' --known-plaintext-file out/prefix.bin --cipher out/decoded/raw__hex__base64.bin --out out/plain_autodetect.txt
+node 'skills/network-traffic-forensics/scripts/xor-decrypt.mjs' --known-plaintext-file out/prefix.bin --cipher out/decoded/raw__hex__base64.bin --out out/plain_autodetect.txt --print-key
 ```
 
-输出(`out/xor_decrypt.log` / `out/xor_decrypt_autodetect.log`):
+输出(`out/xor_decrypt.log` / `out/xor_decrypt_autodetect.log`)。两条命令都加了 `--print-key`,所以下面能看到 `keyHex`;脚本默认**不打印**密钥,不加这个参数就只有 `cipherBytes`/`sha256`/`preview` 三行:
 
 ```text
 keyHex=3530373436383239

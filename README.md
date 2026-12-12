@@ -29,8 +29,9 @@ agent-skills/                      ← 仓库根
 ├── .gitignore  .gitattributes
 ├── tests/parity.sh                 ← 双实现一致性校验
 ├── tests/lint_frontmatter.py       ← SKILL.md frontmatter 校验(name/长度/未知键)
+├── tests/test_tools.py             ← 单元测试(畸形 pcap / 重组上限 / 域名白名单 / 密钥默认不打印)
 └── .github/
-    ├── workflows/ci.yml            ← CI:语法检查 + frontmatter 校验 + 一致性校验
+    ├── workflows/ci.yml            ← CI:语法检查 + frontmatter + 单测 + 一致性校验
     ├── dependabot.yml              ← 每周检查钉住的 action 是否该升级
     └── PULL_REQUEST_TEMPLATE.md    ← PR 自查清单(不含真实目标数据/凭据)
 ```
@@ -119,7 +120,7 @@ zip 不入库(`.gitignore` 已排除 `*.zip`),需要时现打,避免仓库里堆
 - **可证伪判据**:残留恒 0、字节守恒、零命中作为证据、合成 pcap 端到端自测
 - 自带两个确定性脚本(Python 3 与 Node 双实现,输出逐字节一致,由 `tests/parity.sh` 在 CI 里校验):
   - `reassemble-exfil` — 分片重组 + 多层解码链,按解码深度排序候选,`--pick` 精确取层
-  - `xor-decrypt` — 已知明文推导重复 XOR 密钥,**周期检测**判定真实密钥长度
+  - `xor-decrypt` — 已知明文推导重复 XOR 密钥,**周期检测**判定真实密钥长度;密钥默认不打印(避免随手进终端历史和交付稿),需要时加 `--print-key`
 
 ## passive-asset-mapping 做什么
 

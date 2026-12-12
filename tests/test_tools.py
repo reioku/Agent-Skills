@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""仓库自带脚本的单元测试(纯标准库,不依赖 pytest / 第三方包)。
+
+跑法:
+  python3 -m unittest discover -s tests -p "test_*.py" -v
+
+覆盖上一轮审计修过的边界:畸形/截断 pcap、重组上限、混合命名排序、
+域名与 IP 白名单、输出目录必须落在仓库外、xor-decrypt 密钥默认不打印。
+"""
+
+import importlib.util
+import io
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+NTWF = os.path.join(ROOT, "skills", "network-traffic-forensics", "scripts")
+PAM = os.path.join(ROOT, "skills", "passive-asset-mapping", "scripts")
+LIBS = os.path.join(ROOT, "libs")
+
+sys.path.insert(0, LIBS)
+
+
+def load(path, name):
+    """按文件路径加载模块(脚本名带连字符,不能直接 import)。"""
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def quiet(fn, *args, **kwargs):
+    """吞掉脚本内部打到 stderr/stdout 的提示,只取返回值。"""
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        return fn(*args, **kwargs)
+
+
+# ------------------------------------------------------------------ 合成 pcap
+def pcap_bytes(packets, linktype=1, magic=0xA1B2C3D4, truncated_tail=None):
+    """构造最小 pcap:全局头 + 若干 (ts, data) 记录。"""
+    out = [struct.pack("<IHHiIII", magic, 2, 4, 0, 0, 65535, linktype)]
+    for ts_s, data in packets:
+        out.append(struct.pack("<IIII", ts_s, 0, len(data), len(data)))
+        out.append(data)
+    if truncated_tail is not None:
+        out.append(struct.pack("<IIII", 1, 0, truncated_tail, truncated_tail))
+    return b"".join(out)
+
+
+class PcapReaderTest(unittest.TestCase):
+    def setUp(self):
+        import plib
+        self.plib = plib
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, blob):
+        path = os.path.join(self.tmp, "x.pcap")
+        with open(path, "wb") as fh:
+            fh.write(blob)
+        return path
+
+    def test_reads_two_packets_in_order(self):
+        path = self.write(pcap_bytes([(1, b"AAAA"), (2, b"BBBBBB")]))
+        got = list(self.plib.read_pcap(path))
+        self.assertEqual([g[2] for g in got], [b"AAAA", b"BBBBBB"])
+        self.assertEqual([round(g[0]) for g in got], [1, 2])
+        self.assertTrue(all(g[1] == 1 for g in got))
+
+    def test_bad_magic_rejected(self):
+        path = self.write(pcap_bytes([(1, b"AA")], magic=0xDEADBEEF))
+        with self.assertRaises(ValueError):
+            list(self.plib.read_pcap(path))
+
+    def test_too_short_rejected(self):
+        path = self.write(b"\xd4\xc3\xb2\xa1")
+        with self.assertRaises(ValueError):
+            list(self.plib.read_pcap(path))
+
+    def test_oversized_incl_rejected(self):
+        # 声明单包 100 MiB > MAX_PACKET,必须判畸形而不是尝试分配
+        path = self.write(pcap_bytes([(1, b"AA")], truncated_tail=100 * 1024 * 1024))
+        with self.assertRaises(ValueError):
+            list(self.plib.read_pcap(path))
+
+    def test_truncated_tail_stops_cleanly(self):
+        # 记录头声称 64 字节,文件里只跟了 4 字节:应产出 1 个完整包后停止
+        blob = pcap_bytes([(1, b"AAAA")]) + struct.pack("<IIII", 1, 0, 64, 64) + b"Z"
+        got = list(self.plib.read_pcap(self.write(blob)))
+        self.assertEqual(len(got), 2)  # 第二包是短包,产出后不再继续
+        self.assertEqual(got[0][2], b"AAAA")
+        self.assertLess(len(got[1][2]), 64)
+
+
+class ReasmTest(unittest.TestCase):
+    def setUp(self):
+        import plib
+        self.plib = plib
+
+    def test_ordered_segments_join(self):
+        d = self.plib.Direction()
+        d.add(1000, b"abc", 1.0)
+        d.add(1003, b"def", 1.1)
+        self.assertEqual(d.reasm(), b"abcdef")
+        self.assertEqual(d.dropped_segs, 0)
+
+    def test_gap_is_zero_filled(self):
+        d = self.plib.Direction()
+        d.base = 0
+        d.add(0, b"ab", 1.0)
+        d.add(5, b"f", 1.1)
+        self.assertEqual(d.reasm(), b"ab\x00\x00\x00f")
+
+    def test_absurd_offset_dropped_and_counted(self):
+        # 伪造 seq 想把单方向推到 4 GiB:必须丢弃该段并计数,而不是零填充
+        d = self.plib.Direction()
+        d.base = 0
+        d.add(0, b"ab", 1.0)
+        d.add(self.plib.MAX_REASM + 1024, b"zz", 1.1)
+        out = d.reasm()
+        self.assertEqual(d.dropped_segs, 1)
+        self.assertEqual(out, b"ab")
+        self.assertLess(len(out), 1024)
+
+
+class ReassembleScriptTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load(os.path.join(NTWF, "reassemble-exfil.py"), "reassemble_exfil")
+
+    def test_natural_key_mixed_names_no_typeerror(self):
+        names = ["10.bin", "2.bin", "1.bin", "part-a.bin"]
+        got = sorted(names, key=self.mod.natural_key)  # 修复前这里会 TypeError
+        self.assertEqual(got[:3], ["1.bin", "2.bin", "10.bin"])
+        self.assertIn("part-a.bin", got)
+
+    def test_natural_key_is_pure_strings(self):
+        for part in self.mod.natural_key("part-12.bin"):
+            self.assertIsInstance(part, str)
+
+    def test_natural_key_matches_numeric_order(self):
+        self.assertLess(self.mod.natural_key("9.bin"), self.mod.natural_key("10.bin"))
+
+    def test_decode_chain_finds_hex_layer(self):
+        cands = quiet(self.mod.decode_chain, b"48656c6c6f")
+        payloads = [c[1] for c in cands]
+        self.assertIn(b"Hello", payloads)
+        self.assertIn(b"48656c6c6f", payloads)
+
+    def test_decode_chain_respects_caps(self):
+        cands = quiet(self.mod.decode_chain, b"41" * 4096)
+        self.assertLessEqual(len(cands), self.mod.MAX_CANDIDATES)
+        self.assertGreater(self.mod.MAX_DECODE_BYTES, 0)
+
+
+class DnsToolTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load(os.path.join(PAM, "dns_tool.py"), "dns_tool")
+
+    def test_accepts_normal_targets(self):
+        for value in ["example.com", "a.b.example.co.uk", "192.0.2.1", "2001:db8::1"]:
+            self.assertTrue(quiet(self.mod.check_target, value), value)
+
+    def test_rejects_option_injection(self):
+        for value in ["-type=ns", "--help", "-x"]:
+            self.assertFalse(quiet(self.mod.check_target, value), value)
+
+    def test_rejects_bad_ipv4_and_empty_label(self):
+        # 注意 "1.2.3" 不在此列:它不是四段 IPv4,但按 DNS 标签是合法名字,
+        # 会被当成域名去查(等价于 nslookup 1.2.3),不是注入风险。
+        for value in ["999.0.0.1", "a..b", ".example.com", "", "exa mple.com"]:
+            self.assertFalse(quiet(self.mod.check_target, value), value)
+
+
+class GenReportGuardTest(unittest.TestCase):
+    def run_report(self, *args):
+        return subprocess.run(
+            [sys.executable, os.path.join(PAM, "gen_report.py")] + list(args),
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_rejects_invalid_domain(self):
+        self.assertEqual(self.run_report("a..b").returncode, 2)
+
+    def test_refuses_output_dir_inside_repo(self):
+        inside = os.path.join(ROOT, "recon", "example.com")
+        self.assertEqual(self.run_report("example.com", inside).returncode, 3)
+
+    def test_accepts_output_dir_outside_repo(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            proc = self.run_report("example.com", tmp)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            made = [f for f in os.listdir(tmp) if f.endswith(".md")]
+            self.assertTrue(made, "没有生成任何 md 报告")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class XorDecryptTest(unittest.TestCase):
+    """密钥默认不打印;--print-key 才打印。两套实现行为一致。"""
+
+    KEY = b"50746829"
+    PLAIN = b"CONF-2026-12-01|flag{unit}"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.ct = os.path.join(cls.tmp, "ct.bin")
+        cls.prefix = os.path.join(cls.tmp, "prefix.bin")
+        with open(cls.ct, "wb") as fh:
+            fh.write(bytes(b ^ cls.KEY[i % len(cls.KEY)] for i, b in enumerate(cls.PLAIN)))
+        with open(cls.prefix, "wb") as fh:
+            fh.write(cls.PLAIN[:16])
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_py(self, *extra):
+        return subprocess.run(
+            [sys.executable, os.path.join(NTWF, "xor-decrypt.py"),
+             "--known-plaintext-file", self.prefix, "--cipher", self.ct,
+             "--key-length", "8"] + list(extra),
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def run_node(self, *extra):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("PATH 里没有 node")
+        return subprocess.run(
+            [node, os.path.join(NTWF, "xor-decrypt.mjs"),
+             "--known-plaintext-file", self.prefix, "--cipher", self.ct,
+             "--key-length", "8"] + list(extra),
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_python_default_hides_key(self):
+        proc = self.run_py()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("keyHex", proc.stdout)
+        self.assertNotIn("keyAscii", proc.stdout)
+        self.assertIn("sha256=", proc.stdout)
+
+    def test_python_print_key_flag(self):
+        proc = self.run_py("--print-key")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("keyHex=" + self.KEY.hex(), proc.stdout)
+
+    def test_legacy_no_print_key_still_accepted(self):
+        proc = self.run_py("--no-print-key")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("keyHex", proc.stdout)
+
+    def test_node_default_hides_key(self):
+        proc = self.run_node()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("keyHex", proc.stdout)
+
+    def test_two_implementations_agree_without_key(self):
+        py_out = self.run_py().stdout
+        node_out = self.run_node().stdout
+        self.assertEqual(py_out, node_out)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

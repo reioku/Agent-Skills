@@ -10,7 +10,7 @@ description: |
   website or app traffic analytics (GA4、埋点、PV/UV 指标), for deploying live capture or
   IDS on production links, or for pure pcap file-format questions.
 metadata:
-  version: 1.0.1
+  version: 1.1.0
 ---
 
 # Network Traffic Forensics
@@ -63,6 +63,7 @@ metadata:
 7. **推导密钥并解码载荷**
    `python3 scripts/xor-decrypt.py --known-plaintext-file out/prefix.bin --cipher out/decoded/raw__hex__base64.bin --out out/plain.txt`(等价 Node 实现:`node scripts/xor-decrypt.mjs`)
    原因:已知明文(固定前缀、固定字段结构、已知密钥派生规则)往往比暴力破解更早给出结果。省略 `--key-length` 时脚本从已知明文推出的密钥字节里检测周期来判定真实密钥长度;已知明文不足两个密钥周期时会给出警告。
+   密钥默认**不打印**:密钥本身就是敏感材料,默认输出会被终端历史、截图、交付稿带走。需要核对或复核时显式加 `--print-key`,脚本才会打印 `keyHex`/`keyAscii`。
 
 8. **判定 C2 与失陷主机**
    要求 ≥2 个独立信号交叉:周期性 + 低抖动、罕见外联目的地址、协议语义异常(出站行为与角色不符)、异常长度的请求或响应。
