@@ -88,7 +88,8 @@ metadata:
 - 载荷类发现附上还原路径(hex→base64→XOR 每一层)与往返校验结果,让复核者能一步重放
 - `ioc.csv` 列:`type,value,first_seen,last_seen,confidence,evidence`
 - 产物默认落在工作区内的 `out/`;需要跨会话保留时**先向用户确认**目标目录再写,不要擅自在工作区之外创建目录。附归档清单(文件名 + SHA-256 + 字节数),因为工作区可能被重置
-- 报告默认 Markdown + HTML 双份,另出 JSON 版供程序化比对;交付前自查:报告里引用的每个文件,此刻是否还存在
+- **凭据脱敏**:明文口令/令牌/http.authorization/ftp 的 PASS 等,写进 `report.md` 时**默认只保留前 4 字符 + 长度 + SHA-256**,不落盘完整值;确需全文(作为物证)时显式向用户说明并只在归档产物里保留,报告正文仍走脱敏。这与你可能读到的 `references/tshark-cookbook.md`/`protocol-playbooks.md` 里的**提取命令**是两回事——那些命令是"抓出来看",输出到屏幕,不代表可以直接写进报告
+- 报告以 Markdown 为准;可选加 HTML(自行用 pandoc 转)与 JSON 版供程序化比对,但仓库不提供一键生成工具;交付前自查:报告里引用的每个文件,此刻是否还存在
 
 ## Failure handling
 

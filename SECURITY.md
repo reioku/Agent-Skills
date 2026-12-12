@@ -40,7 +40,7 @@
 | 密钥扫描 + 推送保护 | Secret scanning 与 Push protection 均开启;命中时推送直接失败 |
 | 代码扫描 | CodeQL 默认配置(python / javascript / actions),每次推送与 PR 自动跑 |
 | `main` 分支规则集 | 禁止删除分支、禁止强推、改动必须走 PR、必须通过 `check` 且分支需与 main 同步(strict) |
-| CI 门槛 | 语法检查(Python/Node/Shell)+ frontmatter 规范 + 35 例单元测试 + 双实现一致性 |
+| CI 门槛 | 语法检查(Python/Node/Shell)+ shellcheck + frontmatter 规范 + 文档示例地址保留段检查 + 54 例单元测试 + 双实现一致性 |
 | 依赖更新 | Actions 钉到具体 commit SHA,Dependabot 每周提 PR 推动升级 |
 | 供应链提示 | `npx skills` 用法锁定版本,README 提示升级前自行审阅 |
 
@@ -53,6 +53,8 @@
 
 - `skills/passive-asset-mapping`:不做 TCP/UDP 探测、不验证漏洞,但会发起 DNS 解析类查询
   (含 160 词子域字典)。报告里的边界声明必须与这条一致,不能写成"未向目标发包"。
-- `skills/network-traffic-forensics`:脚本会处理明文凭据;文档要求只保留前 4 字符、长度与哈希,
-  不落盘可直接使用的口令或令牌。
+- `skills/network-traffic-forensics`:脚本会处理明文凭据。SKILL.md 的 Output contract 已明确约束:
+  报告正文里的口令/令牌/http.authorization/ftp PASS **默认只保留前 4 字符 + 长度 + SHA-256**,
+  不落盘可直接使用的完整值;确需全文作为物证时仅在归档产物保留、报告正文仍脱敏。
+  提取命令(`tshark-cookbook.md`/`protocol-playbooks.md`)输出到屏幕用于现场查看,不代表可以直接写进报告。
 - 全部脚本零第三方依赖,不向任何中间服务上传数据;Shodan 与证书透明度查询由脚本直接发起。

@@ -17,6 +17,7 @@ capinfos -h | head -2
 
 - 实时抓包需要 root,或给 `dumpcap` 加 capabilities(同属提权操作,人工确认后执行):`sudo setcap cap_net_raw,cap_net_admin+eip "$(which dumpcap)"`。只分析现成 pcap 时不需要这一步。
 - Docker 内分析:`docker run --rm -v "$PWD":/data ghcr.io/wireshark/wireshark-cli tshark -r /data/capture.pcap -q -z io,phs`。
+  - 注意:上面的 `wireshark-cli` 是浮动 tag(会随上游更新变化)。需要可复现/审计的场景,自行 `docker pull` 后按 `docker images --digests` 查到的 `@sha256:...` 钉死。
 
 ## 本机 Windows(备用)
 

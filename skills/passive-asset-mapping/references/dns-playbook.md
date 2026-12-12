@@ -14,7 +14,7 @@ nslookup 输出开头有:
 服务器:  UnKnown
 Address:  fe80::1
 名称:    www.example.com
-Address:  1.2.3.4
+Address:  203.0.113.53
 ```
 
 如果直接 `grep "Address:" | tail -1`,查一个不存在的子域时会把 **DNS 服务器自己的 fe80::1**
@@ -40,7 +40,7 @@ python dns_tool.py scan school.example
 python dns_tool.py baseline school.example example.com
 
 # 反向解析 PTR
-python dns_tool.py ptr 8.8.8.8 1.1.1.1
+python dns_tool.py ptr 203.0.113.8 198.51.100.1
 
 # 任意名称的 TXT(SPF/DMARC)
 python dns_tool.py txt _dmarc.school.example
@@ -60,7 +60,7 @@ nslookup -type=TXT _dmarc.school.example
 nslookup -type=CAA school.example
 
 # 反向
-nslookup -type=PTR 1.2.3.4
+nslookup -type=PTR 203.0.113.53
 ```
 
 ## PTR 轮转池判读

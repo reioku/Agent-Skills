@@ -89,6 +89,11 @@ function deriveKey(keyLen) {
   return key;
 }
 
+if (args.keyLength !== null && args.keyLength !== undefined && (!Number.isInteger(args.keyLength) || args.keyLength <= 0)) {
+  console.error("error: --key-length must be a positive integer, got " + args.keyLength);
+  process.exit(1);
+}
+
 let key = null;
 if (args.keyLength) {
   key = deriveKey(args.keyLength);

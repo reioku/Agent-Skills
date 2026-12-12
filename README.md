@@ -162,7 +162,9 @@ bash skills/passive-asset-mapping/scripts/gen_report.sh school.example
 
 > 文档约定:所有示例地址都用保留值,不指向任何真实目标——域名用 RFC 2606 的
 > `school.example` / `example.com`,IP 用 RFC 5737 的 `203.0.113.0/24`、`198.51.100.0/24`、
-> `192.0.2.0/24`,IPv6 用 RFC 3849 的 `2001:db8::/32`。照抄示例只会打到空地址,不会骚扰真人。
+> `192.0.2.0/24`,IPv6 用 RFC 3849 的 `2001:db8::/32`。取证场景里「内网主机外传」的示例
+> 会用 RFC 1918 内网段(如 `10.0.3.x`)作外传源,同样不指向真实第三方。照抄示例只会打到
+> 空地址或你自己的内网,不会骚扰真人。
 
 ## 快速上手(network-traffic-forensics)
 

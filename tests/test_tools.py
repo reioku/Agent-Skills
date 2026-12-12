@@ -225,7 +225,7 @@ class GenReportGuardTest(unittest.TestCase):
     def run_report(self, *args):
         return subprocess.run(
             [sys.executable, os.path.join(PAM, "gen_report.py")] + list(args),
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
 
     def test_rejects_invalid_domain(self):
@@ -358,7 +358,7 @@ class XorDecryptTest(unittest.TestCase):
             [sys.executable, os.path.join(NTWF, "xor-decrypt.py"),
              "--known-plaintext-file", self.prefix, "--cipher", self.ct,
              "--key-length", "8"] + list(extra),
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
 
     def run_node(self, *extra):
@@ -369,7 +369,7 @@ class XorDecryptTest(unittest.TestCase):
             [node, os.path.join(NTWF, "xor-decrypt.mjs"),
              "--known-plaintext-file", self.prefix, "--cipher", self.ct,
              "--key-length", "8"] + list(extra),
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
 
     def test_python_default_hides_key(self):
@@ -485,7 +485,7 @@ class FenceInjectionTest(unittest.TestCase):
     def _gen(self, domain="example.com"):
         proc = subprocess.run(
             [sys.executable, os.path.join(PAM, "gen_report.py"), domain, self.tmp],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
         out = os.path.join(self.tmp, domain + "_资产测绘_自动报告.md")
         with open(out, encoding="utf-8") as fh:
@@ -515,6 +515,104 @@ class FenceInjectionTest(unittest.TestCase):
         _, report = self._gen()
         self.assertNotIn("\x1b", report)
         self.assertNotIn("\x00", report)
+
+
+class XorKeyLengthValidationTest(unittest.TestCase):
+    """xor-decrypt 的 --key-length 必须拒绝负数/零,不能静默产出错误密钥。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.prefix = os.path.join(cls.tmp, "prefix.bin")
+        cls.ct = os.path.join(cls.tmp, "ct.bin")
+        key = b"50746829"
+        pt = b"CONF-2026-12-01|"
+        with open(cls.prefix, "wb") as fh:
+            fh.write(pt)
+        with open(cls.ct, "wb") as fh:
+            fh.write(bytes(b ^ key[i % len(key)] for i, b in enumerate(pt)))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _run_py(self, keylen):
+        return subprocess.run(
+            [sys.executable, os.path.join(NTWF, "xor-decrypt.py"),
+             "--known-plaintext-file", self.prefix, "--cipher", self.ct,
+             "--key-length", str(keylen)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+        )
+
+    def _run_node(self, keylen):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("PATH 里没有 node")
+        return subprocess.run(
+            [node, os.path.join(NTWF, "xor-decrypt.mjs"),
+             "--known-plaintext-file", self.prefix, "--cipher", self.ct,
+             "--key-length", str(keylen)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+        )
+
+    def test_python_rejects_negative_key_length(self):
+        proc = self._run_py(-5)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_python_rejects_zero_key_length(self):
+        proc = self._run_py(0)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_node_rejects_negative_key_length(self):
+        proc = self._run_node(-5)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+class DnsQueriesFromFlowTest(unittest.TestCase):
+    """plib.dns_queries_from_flow 端口下标与 TCP 前缀剥离的正确性。"""
+
+    def setUp(self):
+        import plib
+        self.plib = plib
+
+    def _dns_query(self, name="school.example"):
+        # 构造最小 DNS 查询报文:header(12B, qd=1) + question
+        labels = name.split(".")
+        q = b"".join(bytes([len(l)]) + l.encode("ascii") for l in labels) + b"\x00"
+        q += struct.pack("!HH", 1, 1)  # qtype=A, qclass=IN
+        header = struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0)
+        return header + q
+
+    def _flow(self, proto, sport, dport, payload):
+        fl = self.plib.Flow(proto, (proto, "1.2.3.4", sport, "5.6.7.8", dport))
+        dk = ("1.2.3.4", sport, "5.6.7.8", dport)
+        fl.dirs[dk] = self.plib.Direction()
+        fl.dirs[dk].add(0, payload, 1.0)
+        return fl
+
+    def test_udp_query_on_dport_53(self):
+        msg = self._dns_query()
+        fl = self._flow(17, 12345, 53, msg)
+        names = self.plib.dns_queries_from_flow(fl)
+        self.assertIn("school.example", names)
+
+    def test_tcp_query_strips_length_prefix(self):
+        # TCP/53:负载前 2 字节是长度前缀,解析前必须剥掉
+        msg = self._dns_query()
+        tcp_payload = struct.pack("!H", len(msg)) + msg
+        fl = self._flow(6, 12345, 53, tcp_payload)
+        names = self.plib.dns_queries_from_flow(fl)
+        self.assertIn("school.example", names)
+        # 首条不能是空名(长度前缀被误当成 DNS header 会产生空名垃圾记录)
+        self.assertNotIn("", names)
+
+    def test_tcp_response_direction_also_parsed(self):
+        # 响应方向(sport==53)也带前缀,同样要剥掉并解析
+        msg = self._dns_query("www.example.com")
+        tcp_payload = struct.pack("!H", len(msg)) + msg
+        fl = self._flow(6, 53, 12345, tcp_payload)
+        names = self.plib.dns_queries_from_flow(fl)
+        self.assertIn("www.example.com", names)
 
 
 if __name__ == "__main__":

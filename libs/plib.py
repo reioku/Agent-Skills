@@ -366,18 +366,25 @@ def parse_dns(msg):
 
 
 def dns_queries_from_flow(fl):
-    """从流里收集 DNS 查询名（UDP/53 与 TCP/53 都算）。"""
+    """从流里收集 DNS 查询名（UDP/53 与 TCP/53 都算）。
+
+    dk = (src_ip, sport, dst_ip, dport)，因此端口在下标 1 与 3。
+    只要任一端口是 53 就算 DNS；TCP/53 的负载前 2 字节是长度前缀，
+    解析前需剥掉（UDP 无前缀，直接解析）。
+    """
     names = []
     for dk, d in fl.dirs.items():
+        sport, dport = dk[1], dk[3]
+        if sport != 53 and dport != 53:
+            continue
         for seq, data in d.segs.items():
             if len(data) < 12:
                 continue
             msg = data
-            if dk[0] != 53 and dk[3] != 53:
-                continue
-            if dk[1] == 53 or dk[3] == 53:
-                if dk[1] == 53 and len(data) > 2 and data[2] & 0xC0 != 0:
-                    msg = data[2:]
+            # TCP/53 的负载带 2 字节长度前缀；UDP/53 无前缀。
+            # fl.proto 是 IP 协议号(6=TCP, 17=UDP)。
+            if fl.proto == 6 and len(data) > 2:
+                msg = data[2:]
             for nm, _t, _c in parse_dns(msg):
                 if nm:
                     names.append(nm)

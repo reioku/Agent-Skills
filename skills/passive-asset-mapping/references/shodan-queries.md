@@ -32,7 +32,7 @@ facets 常用维度:`port` / `product` / `org` / `country` / `city` / `os` / `ve
 ## 单 IP 画像(免费,最实用)
 
 ```bash
-shodan host 8.8.8.8
+shodan host 203.0.113.8
 ```
 
 返回:开放端口、服务与版本、证书主体、HTTP 标题、地理位置、组织、抓取时间。
@@ -71,7 +71,7 @@ shodan search "http.component:Flask" --fields ip_str,port,org --limit 10
 | 某框架组件 | `http.component:Flask` |
 | 某端口 | `hostname:*.域 port:443` |
 | 同证书主机 | `ssl.cert.subject.cn:*.school.example` |
-| 单 IP 记录 | `ip:1.2.3.4` |
+| 单 IP 记录 | `ip:203.0.113.53` |
 
 ## 逐台画像的批量提取
 
@@ -83,7 +83,7 @@ grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' hosts_raw.txt | sort -u > ip_list.txt
 while read -r ip; do shodan host "$ip" > "hosts/$ip.txt"; done < ip_list.txt
 
 # 提取关键行
-grep -E "^(Hostnames|City|Country|Organization|Updated|Number of open ports)|^ +[0-9]+/(tcp|udp)|HTTP title|Cert Subject" hosts/1.2.3.4.txt
+grep -E "^(Hostnames|City|Country|Organization|Updated|Number of open ports)|^ +[0-9]+/(tcp|udp)|HTTP title|Cert Subject" hosts/203.0.113.53.txt
 ```
 
 ## 输出解读注意

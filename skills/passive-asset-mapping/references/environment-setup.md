@@ -10,6 +10,8 @@ Shodan CLI 是 Python 包。装进系统环境会污染依赖,新版 Python 的 
 ```bash
 # 1. 建独立 venv(路径随你,别放进仓库目录)
 python -m venv "$HOME/.venvs/shodan"
+# 升级 pip 只是 venv 引导步骤(确保 pip 够新、能解析下面的钉版依赖),
+# 与「钉第三方依赖版本」不是一回事;真正要被审计的是下面 shodan/setuptools 的版本。
 "$HOME/.venvs/shodan/Scripts/python.exe" -m pip install --upgrade pip -q
 # shodan 也钉版本:与"action 钉 SHA"同一供应链原则,浮动安装等于把供应链放最松。
 # 升级前先审阅该版本的变更(见下方「升级 Shodan」)。
