@@ -11,7 +11,7 @@ description: |
   IDS on production links, or for pure pcap file-format questions.
 compatibility: Python 3.8+ or Node 18+ (dual implementations); tshark optional. 取证脚本拒绝把产物写到仓库内。
 metadata:
-  version: 1.1.1
+  version: 1.2.0
 ---
 
 # Network Traffic Forensics
