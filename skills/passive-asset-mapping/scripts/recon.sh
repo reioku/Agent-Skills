@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # recon.sh — 被动资产测绘一键数据收集
 # 用法: bash recon.sh <主域名> [备用域名...]
-#   例: bash recon.sh example.edu.cn example.com
+#   例: bash recon.sh school.example example.com
 #
 # 配置(环境变量,均有默认值):
 #   SHODAN_BIN   shodan 可执行路径   默认 shodan(走 PATH)
@@ -31,7 +31,7 @@ note_failure() {
 DOMAIN="${1:-}"
 if [ -z "$DOMAIN" ]; then
   echo "用法: bash recon.sh <主域名> [备用域名...]"
-  echo "例:   bash recon.sh example.edu.cn example.com"
+  echo "例:   bash recon.sh school.example example.com"
   exit 1
 fi
 shift

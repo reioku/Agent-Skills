@@ -14,6 +14,7 @@ nslookup 输出先按 UTF-8 解码、失败再回退 GBK；只解析"名称:"之
 避免把 DNS 服务器自身的 fe80::1 当作结果。所有名称/参数先过白名单校验，
 防止把 "-type=ns" 这类以连字符开头的值注入 nslookup 当作选项。
 """
+import ipaddress
 import re
 import shutil
 import subprocess
@@ -24,12 +25,12 @@ from concurrent.futures import ThreadPoolExecutor
 # 在不可信目录里运行时裸 "nslookup" 可能被同名文件劫持。
 NSLOOKUP = shutil.which("nslookup")
 
-# 域名与 IP 分开校验,收紧字符类:
+# 域名与 IP 分开校验:
 # - 域名:按标签校验,每段 1-63、不以 - 开头/结尾、总长 ≤253
-# - IPv4:四段 0-255;IPv6:十六进制/冒号
+# - IP:交给标准库 ipaddress 判定。手写正则会放过 "aaaa:bbbb" 这种
+#   纯十六进制无冒号的串(看着像 IPv6,其实不是),标准库不会。
 LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
-IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
-IPV6_RE = re.compile(r"^[0-9A-Fa-f:]+$")
+IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")  # 只用来识别"看起来像 IP"的输入
 
 IP_RE = re.compile(
     r"^\s*(?:Address(?:es)?:\s*)?"
@@ -81,18 +82,25 @@ def valid_domain(value):
     return all(LABEL_RE.match(label) for label in value.split("."))
 
 
+def _valid_ip(value):
+    """标准库判定 IPv4/IPv6:比手写正则严格(会拒掉 aaaa:bbbb、999.0.0.1)。"""
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
 def check_target(value):
     """校验域名/IP,拒绝以连字符开头的参数注入(如 -type=ns)。"""
     if not value or len(value) > 253:
         ok = False
-    elif IPV4_RE.match(value):
-        ok = all(0 <= int(p) <= 255 for p in value.split("."))
-    elif ":" in value:
-        ok = bool(IPV6_RE.match(value))
+    elif IPV4_RE.match(value) or ":" in value:
+        ok = _valid_ip(value)
     else:
         ok = valid_domain(value)
     if not ok:
-        print("[错误] 非法域名/IP(域名按标签校验,IPv4 每段 0-255;不以 - 开头): %r" % value,
+        print("[错误] 非法域名/IP(域名按标签校验;IP 须为合法 IPv4/IPv6;不以 - 开头): %r" % value,
               file=sys.stderr)
         return False
     return True

@@ -9,11 +9,11 @@
 ```bash
 # Cert Spotter(主源,稳定)
 curl.exe -sS --max-time 50 \
-  "https://api.certspotter.com/v1/issuances?domain=example.edu.cn&include_subdomains=true&expand=dns_names" \
+  "https://api.certspotter.com/v1/issuances?domain=school.example&include_subdomains=true&expand=dns_names" \
   -o example_certspotter.json
 
 # crt.sh(备源,常超时,多试几次)
-curl.exe -sS --max-time 50 "https://crt.sh/?q=%25.example.edu.cn&output=json" -o example_crt.json
+curl.exe -sS --max-time 50 "https://crt.sh/?q=%25.school.example&output=json" -o example_crt.json
 ```
 
 注意:
@@ -49,8 +49,8 @@ site:目标域名 教务系统 登录
 学校名 招生网 学生缴费 一卡通
 ```
 
-实战价值:目标在 Shodan 零索引时,靠搜索仍可能挖出 `yxt.example.edu.cn`(统一身份认证)
-和 `xgxt.example.edu.cn`(学工系统)这类字典外的入口,它们常指向独立的第三方托管 IP,
+实战价值:目标在 Shodan 零索引时,靠搜索仍可能挖出 `yxt.school.example`(统一身份认证)
+和 `xgxt.school.example`(学工系统)这类字典外的入口,它们常指向独立的第三方托管 IP,
 是资产清单里最容易漏掉的一类。**字典查询 + 搜索引擎必须都做**,只做前者会漏掉这些。
 
 ### 处理搜索结果

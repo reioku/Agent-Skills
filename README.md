@@ -28,7 +28,7 @@ agent-skills/                      ← 仓库根
 ├── README.md  LICENSE  NOTICE  SECURITY.md
 ├── .gitignore  .gitattributes
 ├── tests/parity.sh                 ← 双实现一致性校验
-├── tests/lint_frontmatter.py       ← SKILL.md frontmatter 校验(name/长度/未知键)
+├── tests/lint_frontmatter.py       ← SKILL.md frontmatter 校验(name/长度/未知键/compatibility)
 ├── tests/test_tools.py             ← 单元测试(畸形 pcap / 重组上限 / 域名白名单 / 密钥默认不打印)
 └── .github/
     ├── workflows/ci.yml            ← CI:语法检查 + frontmatter + 单测 + 一致性校验
@@ -141,9 +141,13 @@ export PYTHON_BIN=python3
 export RECON_ROOT="$HOME/recon"
 
 # 一键测绘 + 生成报告(在仓库根目录执行)
-bash skills/passive-asset-mapping/scripts/recon.sh example.edu.cn
-bash skills/passive-asset-mapping/scripts/gen_report.sh example.edu.cn
+bash skills/passive-asset-mapping/scripts/recon.sh school.example
+bash skills/passive-asset-mapping/scripts/gen_report.sh school.example
 ```
+
+> 文档约定:所有示例地址都用保留值,不指向任何真实目标——域名用 RFC 2606 的
+> `school.example` / `example.com`,IP 用 RFC 5737 的 `203.0.113.0/24`、`198.51.100.0/24`、
+> `192.0.2.0/24`,IPv6 用 RFC 3849 的 `2001:db8::/32`。照抄示例只会打到空地址,不会骚扰真人。
 
 ## 快速上手(network-traffic-forensics)
 

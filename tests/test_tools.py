@@ -168,8 +168,14 @@ class DnsToolTest(unittest.TestCase):
         cls.mod = load(os.path.join(PAM, "dns_tool.py"), "dns_tool")
 
     def test_accepts_normal_targets(self):
-        for value in ["example.com", "a.b.example.co.uk", "192.0.2.1", "2001:db8::1"]:
+        for value in ["example.com", "a.b.example.co.uk", "192.0.2.1",
+                      "2001:db8::1", "::1", "2001:db8:0:0:0:0:0:1"]:
             self.assertTrue(quiet(self.mod.check_target, value), value)
+
+    def test_rejects_hex_string_masquerading_as_ipv6(self):
+        # "aaaa:bbbb" 是纯十六进制串,不是合法 IPv6;字符类正则曾把它放过去
+        for value in ["aaaa:bbbb", "1:2:3:4:5:6:7:8:9", ":::", "1::2::3"]:
+            self.assertFalse(quiet(self.mod.check_target, value), value)
 
     def test_rejects_option_injection(self):
         for value in ["-type=ns", "--help", "-x"]:
@@ -205,6 +211,93 @@ class GenReportGuardTest(unittest.TestCase):
             self.assertTrue(made, "没有生成任何 md 报告")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class MalformedInputTest(unittest.TestCase):
+    """畸形输入只允许「判非法/提前返回」,不允许 IndexError 之类的崩溃。
+
+    parse_dns_name 与 parse_ip 的这两处都是被截断的报文触发:名字正好停在
+    压缩指针的第一个字节、IPv6 下一个头宣称是 AH 但缓冲已到末尾。
+    """
+
+    def setUp(self):
+        import plib
+        self.plib = plib
+
+    def test_dns_compression_pointer_truncated_at_last_byte(self):
+        # \x03abc 之后只剩指针首字节 0xC0,第二个字节在报文之外
+        name, off = self.plib.parse_dns_name(b"\x03abc\xc0", 0)
+        self.assertEqual(name, "abc")
+        self.assertEqual(off, 5)
+
+    def test_parse_dns_with_truncated_pointer_returns_empty(self):
+        msg = b"\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00" + b"\xc0"
+        self.assertEqual(self.plib.parse_dns(msg), [])
+
+    def test_ipv6_ah_header_at_buffer_end(self):
+        buf = bytearray(40)          # 只有 IPv6 基本头,没有扩展头
+        buf[0] = 0x60                # 版本 6
+        buf[6] = 51                  # 下一个头 = AH
+        buf[7] = 64
+        self.assertIsNone(self.plib.parse_ip(bytes(buf)))
+
+    def test_ipv6_extension_chain_past_buffer_end(self):
+        # 宣称有逐跳扩展头但 buffer 只到基本头末尾:同样只能返回 None
+        buf = bytearray(40)
+        buf[0] = 0x60
+        buf[6] = 0                 # 下一个头 = Hop-by-Hop
+        self.assertIsNone(self.plib.parse_ip(bytes(buf)))
+
+    def test_ipv6_plain_packet_still_parsed(self):
+        # 加固之后正常报文不能被误杀:40 字节基本头 + 20 字节 TCP 头
+        buf = bytearray(60)
+        buf[0] = 0x60
+        buf[4:6] = struct.pack("!H", 20)          # payload length
+        buf[6] = 6                                # 下一个头 = TCP
+        buf[8:24] = bytes.fromhex("20010db8" + "00" * 10 + "0001")
+        buf[24:40] = bytes.fromhex("20010db8" + "00" * 10 + "0002")
+        buf[40:42] = struct.pack("!H", 4660)      # sport
+        buf[42:44] = struct.pack("!H", 80)        # dport
+        ip = self.plib.parse_ip(bytes(buf))
+        self.assertIsNotNone(ip)
+        self.assertEqual(ip["proto"], 6)
+        self.assertEqual(ip["src"], "2001:db8::1")
+        self.assertEqual(ip["dst"], "2001:db8::2")
+        self.assertEqual(len(ip["payload"]), 20)
+
+
+class LintFrontmatterTest(unittest.TestCase):
+    """lint 自己也要被测:否则「加个合法字段」这类改动只能靠 CI 跑一遍才发现。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load(os.path.join(ROOT, "tests", "lint_frontmatter.py"), "lint_frontmatter")
+
+    def test_spec_fields_all_accepted(self):
+        meta = {
+            "name": "demo-skill",
+            "description": "短描述",
+            "license": "MIT",
+            "allowed-tools": "Bash, Read",
+            "compatibility": "需要 bash 4+ 与 jq",
+            "metadata": "version: 1.0.0",
+        }
+        self.assertEqual(self.mod.validate(meta, "demo-skill"), [])
+
+    def test_compatibility_length_enforced(self):
+        meta = {"name": "demo-skill", "description": "d", "compatibility": "x" * 501}
+        self.assertTrue(any("compatibility" in p for p in self.mod.validate(meta, "demo-skill")))
+
+    def test_unknown_key_still_rejected(self):
+        meta = {"name": "demo-skill", "description": "d", "author": "me"}
+        self.assertTrue(any("非法键" in p for p in self.mod.validate(meta, "demo-skill")))
+
+    def test_name_must_match_directory(self):
+        meta = {"name": "demo-skill", "description": "d"}
+        self.assertTrue(self.mod.validate(meta, "other-dir"))
+
+    def test_missing_required_keys(self):
+        self.assertEqual(len(self.mod.validate({}, "demo-skill")), 1)
 
 
 class XorDecryptTest(unittest.TestCase):

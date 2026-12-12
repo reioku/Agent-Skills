@@ -13,16 +13,16 @@ shodan version
 ## 资产规模(免费)
 
 ```bash
-shodan count "hostname:*.example.edu.cn"    # 某域命中总数
-shodan count "example.edu.cn"               # 关键词全网总数
+shodan count "hostname:*.school.example"    # 某域命中总数
+shodan count "school.example"               # 关键词全网总数
 shodan count "product:nginx"                # 过滤器统计
 ```
 
 ## 分布统计(免费)
 
 ```bash
-shodan stats --facets port:20 "hostname:*.example.edu.cn"
-shodan stats --facets product:20 "hostname:*.example.edu.cn"
+shodan stats --facets port:20 "hostname:*.school.example"
+shodan stats --facets product:20 "hostname:*.school.example"
 shodan stats --facets org:10,country:10,os:10 "query"
 ```
 
@@ -41,7 +41,7 @@ shodan host 8.8.8.8
 ## 域名资产(需 membership)
 
 ```bash
-shodan domain example.edu.cn
+shodan domain school.example
 ```
 
 返回 A/AAAA/MX/NS/SOA/TXT 全部记录。零索引域名会返回空。
@@ -49,7 +49,7 @@ shodan domain example.edu.cn
 ## 全网搜索(消耗额度)
 
 ```bash
-shodan search "hostname:*.example.edu.cn" \
+shodan search "hostname:*.school.example" \
   --fields ip_str,hostnames,port,os,product,http.title,timestamp --limit 100
 shodan search "http.component:Flask" --fields ip_str,port,org --limit 10
 ```
@@ -66,11 +66,11 @@ shodan search "http.component:Flask" --fields ip_str,port,org --limit 10
 
 | 目的 | 写法 |
 |---|---|
-| 某域全部主机 | `hostname:*.example.edu.cn` |
+| 某域全部主机 | `hostname:*.school.example` |
 | 某产品 | `product:nginx` / `product:mongodb` |
 | 某框架组件 | `http.component:Flask` |
 | 某端口 | `hostname:*.域 port:443` |
-| 同证书主机 | `ssl.cert.subject.cn:*.example.edu.cn` |
+| 同证书主机 | `ssl.cert.subject.cn:*.school.example` |
 | 单 IP 记录 | `ip:1.2.3.4` |
 
 ## 逐台画像的批量提取

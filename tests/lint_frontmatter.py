@@ -2,16 +2,19 @@
 # -*- coding: utf-8 -*-
 """SKILL.md frontmatter 校验。
 
-检查项(与 README 的约定保持一致):
-  1. 只允许已知键,挡回部分平台解析器不认识的字段
+检查项(与 README 的约定、Agent Skills 规范保持一致):
+  1. 只允许规范里的已知键,挡回平台解析器不认识的字段
   2. 必需键 name / description 存在
   3. name 与所在目录名一致、kebab-case、≤64 字符
   4. description ≤1024 字符
+  5. compatibility ≤500 字符(规范里的可选字段,声明环境要求)
 
-ALLOWED 里的 license / allowed-tools 是 Agent Skills 规范中的合法字段:
-许可信息虽有仓库根 LICENSE 覆盖,仍允许声明;allowed-tools 用于最小权限声明。
+ALLOWED 里的 license / allowed-tools / compatibility 都是 Agent Skills 规范中的
+合法字段:许可信息虽有仓库根 LICENSE 覆盖仍允许声明;allowed-tools 用于最小权限
+声明;compatibility 用于写环境要求(如「需要 bash 4+ 与 jq」)。
 
-本脚本不依赖任何外部 skill-creator 安装,CI 直接跑。
+本脚本不依赖任何外部 skill-creator 安装,CI 直接跑;validate() 同时被
+tests/test_tools.py 直接调用,所以判定逻辑集中在这一个函数里。
 
 用法: python3 tests/lint_frontmatter.py
 退出码: 0 全部通过;1 存在非法/缺失字段。
@@ -21,17 +24,12 @@ import os
 import re
 import sys
 
-ALLOWED = {"name", "description", "license", "allowed-tools", "metadata"}
+ALLOWED = {"name", "description", "license", "allowed-tools", "compatibility", "metadata"}
 REQUIRED = {"name", "description"}
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 NAME_MAX = 64
 DESC_MAX = 1024
-
-root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-files = sorted(glob.glob(os.path.join(root, "skills", "*", "SKILL.md")))
-if not files:
-    print("未找到任何 SKILL.md")
-    sys.exit(1)
+COMPAT_MAX = 500
 
 
 def parse_frontmatter(text):
@@ -57,17 +55,8 @@ def parse_frontmatter(text):
     return out
 
 
-bad = 0
-for path in files:
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
-    rel = os.path.relpath(path, root)
-    meta = parse_frontmatter(text)
-    if meta is None:
-        print("[FAIL] %s: 缺少 frontmatter 分隔" % rel)
-        bad += 1
-        continue
-
+def validate(meta, dirname):
+    """返回问题列表;空列表表示合规。dirname 用于核对 name 与目录名一致。"""
     problems = []
     unknown = [k for k in meta if k not in ALLOWED]
     missing = [k for k in REQUIRED if k not in meta]
@@ -82,22 +71,54 @@ for path in files:
             problems.append("name 过长 (%d > %d)" % (len(name), NAME_MAX))
         if not NAME_RE.match(name):
             problems.append("name 不是 kebab-case: %r" % name)
-        expected = os.path.basename(os.path.dirname(path))
-        if name != expected:
-            problems.append("name 与目录名不一致: %r != %r" % (name, expected))
+        if dirname and name != dirname:
+            problems.append("name 与目录名不一致: %r != %r" % (name, dirname))
 
     desc = meta.get("description", "")
     if desc and len(desc) > DESC_MAX:
         problems.append("description 过长 (%d > %d)" % (len(desc), DESC_MAX))
 
-    if problems:
-        for p in problems:
-            print("[FAIL] %s: %s" % (rel, p))
-        bad += 1
-    else:
-        print("[OK] %s (name=%s, description=%d 字符)" % (rel, name, len(desc)))
+    compat = meta.get("compatibility", "")
+    if compat and len(compat) > COMPAT_MAX:
+        problems.append("compatibility 过长 (%d > %d)" % (len(compat), COMPAT_MAX))
 
-if bad:
-    print("frontmatter 校验失败: %d 个文件不合规" % bad)
-    sys.exit(1)
-print("frontmatter 校验通过: %d 个文件" % len(files))
+    return problems
+
+
+def main():
+    root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    files = sorted(glob.glob(os.path.join(root, "skills", "*", "SKILL.md")))
+    if not files:
+        print("未找到任何 SKILL.md")
+        return 1
+
+    bad = 0
+    for path in files:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        rel = os.path.relpath(path, root)
+        meta = parse_frontmatter(text)
+        if meta is None:
+            print("[FAIL] %s: 缺少 frontmatter 分隔" % rel)
+            bad += 1
+            continue
+
+        dirname = os.path.basename(os.path.dirname(path))
+        problems = validate(meta, dirname)
+        if problems:
+            for p in problems:
+                print("[FAIL] %s: %s" % (rel, p))
+            bad += 1
+        else:
+            print("[OK] %s (name=%s, description=%d 字符)"
+                  % (rel, meta.get("name"), len(meta.get("description", ""))))
+
+    if bad:
+        print("frontmatter 校验失败: %d 个文件不合规" % bad)
+        return 1
+    print("frontmatter 校验通过: %d 个文件" % len(files))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
