@@ -72,8 +72,16 @@ def has(name):
 
 
 def failed_steps():
-    """读取 recon.sh 落盘的失败步骤清单,供报告标注「数据缺失」而非「零索引」。"""
+    """读取 recon.sh 落盘的失败步骤清单,供报告标注「数据缺失」而非「零索引」。
+
+    recon.sh 启动时先写「进行中」占位,收尾重写终态。因此清单存在三种状态:
+      - 空文件         -> 采集完整,无失败步骤
+      - 含步骤行       -> 有失败步骤
+      - 含「进行中」占位 -> 采集被中断(被杀/超时),产物不完整,一律按数据缺失处理
+    """
     txt = read("_failed_steps.txt")
+    if "进行中" in txt:
+        return ["采集未完成(脚本被中断),数据不完整"]
     steps = [l.strip().lstrip("- ").strip() for l in txt.split("\n") if l.strip()]
     return steps
 
@@ -144,10 +152,13 @@ if hosts_raw.strip():
     L.append("Shodan 索引主机：\n" + fence(hosts_raw, 40))
 else:
     # 区分「采集失败」与「零索引」:recon.sh 会落盘 _failed_steps.txt。
+    # 「进行中」占位(脚本被中断)也在此处兜底:它不含 "shodan" 字样,
+    # 但同样意味着数据不完整,必须按数据缺失处理,不能误判为零索引。
     steps = failed_steps()
+    incomplete = any("采集未完成" in s or "进行中" in s for s in steps)
     shodan_failed = any("shodan" in s.lower() for s in steps)
-    if shodan_failed:
-        L.append("> **Shodan 数据缺失**——采集步骤失败(可能 CLI 不可用/额度耗尽/网络异常),"
+    if shodan_failed or incomplete:
+        L.append("> **Shodan 数据缺失**——采集步骤失败或未完成(可能 CLI 不可用/额度耗尽/网络异常/被中断),"
                  "本节的空文件**不代表目标无资产**,相关结论不可采信。")
     else:
         L.append("> **Shodan 零索引**——不代表无资产，需用 DNS / CT / 搜索引擎交叉验证。")

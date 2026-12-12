@@ -4,7 +4,7 @@
 
 子命令：
   resolve   <域名> [子域...]   解析 A/AAAA，裸词自动补全目标域名
-  scan      <域名>            160 词字典批量子域查询
+  scan      <域名>            170 词字典批量子域查询
   baseline  <域名...>         根域全类型记录 (A/AAAA/NS/MX/SOA/TXT/CAA + DMARC)
   ptr       <IP...>           反向解析 PTR
   reverse   <IP...>           ptr 的别名
@@ -119,11 +119,16 @@ def nslookup(name, rtype=None, timeout=10):
         cmd += ["-type=" + rtype]
     cmd.append(name)
     try:
-        raw = subprocess.run(cmd, capture_output=True, timeout=timeout).stdout
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
     except Exception as e:
         print("[错误] nslookup 调用失败: %s" % e, file=sys.stderr)
         return None
-    return decode_output(raw).replace("\r", "").split("\n")
+    # returncode != 0(SERVFAIL/被拒/NXDOMAIN 之外的服务端错误)时同样视为失败,
+    # 否则上层把「查询失败」与「真零命中」混为一谈,与返回 None 的语义相悖。
+    if proc.returncode != 0:
+        print("[错误] nslookup 返回非零 %d: %s" % (proc.returncode, name), file=sys.stderr)
+        return None
+    return decode_output(proc.stdout).replace("\r", "").split("\n")
 
 
 def answers(lines):
@@ -160,12 +165,20 @@ def cmd_resolve(domain, subs):
     if not subs:
         subs = ["www", "mail", "oa", "jw", "zs", "dns1", "dns2"]
     print("=== 解析 %s ===" % domain)
+    failed = 0
     for token in subs:
         fqdn = token if "." in token else token + "." + domain
         if not check_target(fqdn):
             continue
-        ips = answers(nslookup(fqdn))
+        lines = nslookup(fqdn)
+        if lines is None:
+            failed += 1
+            print("%-36s (查询失败)" % fqdn)
+            continue
+        ips = answers(lines)
         print("%-36s %s" % (fqdn, "  ".join(ips) if ips else "(无 A/AAAA)"))
+    if failed:
+        print("[警告] %d 次查询失败,结果不完整" % failed, file=sys.stderr)
 
 
 def cmd_scan(domain):
@@ -205,11 +218,17 @@ def raw_answer_lines(lines):
 
 
 def cmd_baseline(domains):
+    failed = 0
     for d in domains:
         print("=" * 70)
         print("DOMAIN:", d)
         for t in ["A", "AAAA", "NS", "MX", "SOA", "TXT", "CAA"]:
             lines = nslookup(d, t)
+            if lines is None:
+                failed += 1
+                print("--- %-5s %s ---" % (t, d))
+                print("  (查询失败)")
+                continue
             if t in ("A", "AAAA"):
                 res = answers(lines)
                 print("--- %-5s %s ---" % (t, d))
@@ -221,31 +240,53 @@ def cmd_baseline(domains):
                     print("  " + r)
                 if not res:
                     print("  (空/被CNAME遮蔽/不支持)")
-        res = answers(nslookup("_dmarc." + d, "TXT"))
+        lines = nslookup("_dmarc." + d, "TXT")
         print("--- DMARC %s ---" % d)
-        print("  " + (" | ".join(res) if res else "(空)"))
+        if lines is None:
+            failed += 1
+            print("  (查询失败)")
+        else:
+            res = answers(lines)
+            print("  " + (" | ".join(res) if res else "(空)"))
+    if failed:
+        print("[警告] %d 次查询失败,结果不完整" % failed, file=sys.stderr)
 
 
 def cmd_ptr(ips):
     print("=== 反向解析 ===")
+    failed = 0
     for ip in ips:
         if not check_target(ip):
             continue
         lines = nslookup(ip, "PTR")
+        if lines is None:
+            failed += 1
+            print("%-40s (查询失败)" % ip)
+            continue
         names = []
         for line in lines:
             if "name =" in line.lower():
                 names.append(line.split("name =", 1)[1].strip())
         print("%-40s %s" % (ip, "; ".join(names) if names else "(无 PTR)"))
+    if failed:
+        print("[警告] %d 次查询失败,结果不完整" % failed, file=sys.stderr)
 
 
 def cmd_txt(names):
     print("=== TXT 记录 ===")
+    failed = 0
     for n in names:
         if not check_target(n):
             continue
-        res = answers(nslookup(n, "TXT"))
+        lines = nslookup(n, "TXT")
+        if lines is None:
+            failed += 1
+            print("%-40s (查询失败)" % n)
+            continue
+        res = answers(lines)
         print("%-40s %s" % (n, " | ".join(res) if res else "(空)"))
+    if failed:
+        print("[警告] %d 次查询失败,结果不完整" % failed, file=sys.stderr)
 
 
 def main():

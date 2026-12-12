@@ -17,7 +17,7 @@ capinfos -h | head -2
 
 - 实时抓包需要 root,或给 `dumpcap` 加 capabilities(同属提权操作,人工确认后执行):`sudo setcap cap_net_raw,cap_net_admin+eip "$(which dumpcap)"`。只分析现成 pcap 时不需要这一步。
 - Docker 内分析:`docker run --rm -v "$PWD":/data ghcr.io/wireshark/wireshark-cli tshark -r /data/capture.pcap -q -z io,phs`。
-  - 注意:上面的 `wireshark-cli` 是浮动 tag(会随上游更新变化)。需要可复现/审计的场景,自行 `docker pull` 后按 `docker images --digests` 查到的 `@sha256:...` 钉死。
+  - 注意:上面的 `wireshark-cli` 是浮动 tag(会随上游更新变化),只作一次性试跑。**需要可复现/审计的场景必须钉死 digest**:先 `docker pull ghcr.io/wireshark/wireshark-cli`,再按 `docker images --digests` 查到的 `@sha256:...` 把上面命令的镜像换成 `ghcr.io/wireshark/wireshark-cli@sha256:<摘要>`。浮动 tag 等于把供应链放到最松,与"action 钉 SHA"同一原则。
 
 ## 本机 Windows(备用)
 
@@ -57,7 +57,7 @@ case-dir/
 
 ## 可选增强
 
-- Python 侧:`pip install scapy pyshark`(仅在需要写自定义解析时用,skill 自带脚本不依赖 Python)。
+- Python 侧:`pip install "scapy==2.6.1" "pyshark==0.6"`(仅在需要写自定义解析时用,skill 自带脚本不依赖 Python)。版本同样要钉死:浮动安装等于把供应链放最松,升级前先审阅变更。
 - 域名信誉/注册信息:属于外部情报,必须标注为外部来源并单独给出引用。
 - 时间对齐:`capinfos` 给的起止时间用于判断捕获是否完整;若首尾缺失,先说明覆盖不完整再做结论。
 
