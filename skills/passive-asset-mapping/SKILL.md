@@ -12,7 +12,7 @@ description: |
   the target (those need written authorization); not for network traffic capture analysis
   (that is network-traffic-forensics); not for website/app traffic analytics (PV/UV/埋点).
 metadata:
-  version: 1.0.1
+  version: 1.0.2
 ---
 
 # Passive asset mapping
@@ -122,7 +122,7 @@ metadata:
 
 ## Examples
 
-输入:`example.edu.cn`,用户问"这所学校外网有哪些资产,安全状况如何"。
-输出:`recon/example.edu.cn/` 下全套原始数据 + 报告:Shodan 索引数、去重 IP 数、端口/产品分布、
+输入:`school.example`,用户问"这所学校外网有哪些资产,安全状况如何"。
+输出:`recon/school.example/` 下全套原始数据 + 报告:Shodan 索引数、去重 IP 数、端口/产品分布、
 子域清单(带来源)、CT 历史子域、DMARC/CAA 状态;结论区分"暴露面收敛"与"信息化程度低",
 列出局限(被动快照、未验证漏洞),并写明 DNS 层解析类查询已发出、未做 TCP/UDP 探测。

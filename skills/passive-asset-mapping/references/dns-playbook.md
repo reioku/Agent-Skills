@@ -31,19 +31,19 @@ Address:  1.2.3.4
 
 ```bash
 # 解析指定子域(裸词自动补全域名)
-python dns_tool.py resolve example.edu.cn www mail oa jwxt1
+python dns_tool.py resolve school.example www mail oa jwxt1
 
 # 160 词高校系统名字典查询(主动 DNS 查询,授权范围内再做)
-python dns_tool.py scan example.edu.cn
+python dns_tool.py scan school.example
 
 # 根域全类型记录 A/AAAA/NS/MX/SOA/TXT/CAA + DMARC
-python dns_tool.py baseline example.edu.cn example.com
+python dns_tool.py baseline school.example example.com
 
 # 反向解析 PTR
 python dns_tool.py ptr 8.8.8.8 1.1.1.1
 
 # 任意名称的 TXT(SPF/DMARC)
-python dns_tool.py txt _dmarc.example.edu.cn
+python dns_tool.py txt _dmarc.school.example
 ```
 
 脚本在 `scripts/dns_tool.py`,纯标准库,调系统 nslookup。并发查询偶有超时波动,
@@ -53,11 +53,11 @@ python dns_tool.py txt _dmarc.example.edu.cn
 
 ```bash
 # 正向
-nslookup www.example.edu.cn
-nslookup -type=AAAA www.example.edu.cn
-nslookup -type=MX example.edu.cn
-nslookup -type=TXT _dmarc.example.edu.cn
-nslookup -type=CAA example.edu.cn
+nslookup www.school.example
+nslookup -type=AAAA www.school.example
+nslookup -type=MX school.example
+nslookup -type=TXT _dmarc.school.example
+nslookup -type=CAA school.example
 
 # 反向
 nslookup -type=PTR 1.2.3.4

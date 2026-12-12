@@ -42,7 +42,7 @@ HTTP POST body = 136 字符 ASCII 十六进制文本
 `10.0.3.21` → `203.0.113.77:8080`,HTTP `POST /api/v2/sync`,`Content-Type: application/octet-stream`,UA `curl/8.5.0`;
 6 个分片(24/24/24/24/24/16 字符),**间隔精确 4.000 秒**,**每片一个独立源端口 50000–50005**,时间窗 08:00:30–08:00:50 UTC(20 秒内)。
 附带:向同一目的 IP 的 **UDP/55000** 发 3 个**逐字节相同**的 8 字节载荷(间隔 60.000 s,零抖动)——形态疑似 C2 心跳,但**不适用**该 XOR 密钥。
-另有 DNS A 查询 `api.vendor-update.com`(帧 1)、`telemetry.cdn-edge.net`(帧 13),均 an=0 无应答。
+另有 DNS A 查询 `api.vendor-update.example`(帧 1)、`telemetry.cdn-edge.example`(帧 13),均 an=0 无应答。
 
 ---
 
@@ -77,7 +77,7 @@ magic            : d4c3b2a1 endian: <
 version         : 2.4  snaplen=65535  linktype=1
 frame count      : 13
 frame  1 ts=1796112000.000000  10.0.3.21 -> 10.0.3.53 proto=17
-frame  2 ts=1796112003.000000  10.0.3.21:49312 -> 93.184.216.34:80   GET /index.html
+frame  2 ts=1796112003.000000  10.0.3.21:49312 -> 198.51.100.10:80   GET /index.html
 frame  3 ts=1796112030.000000  10.0.3.21:50000 -> 203.0.113.77:8080  POST /api/v2/sync (Content-Length: 24)
 frame  4 ts=1796112034.000000  ...:50001  Content-Length: 24
 frame  5 ts=1796112038.000000  ...:50002  Content-Length: 24
@@ -87,7 +87,7 @@ frame  8 ts=1796112050.000000  ...:50005  Content-Length: 16
 frame  9 ts=1796112120.000000  10.0.3.21 -> 203.0.113.77 proto=17 (udp 44001->55000)
 frame 10 ts=1796112180.000000  proto=17
 frame 11 ts=1796112240.000000  proto=17
-frame 12 ts=1796112200.000000  10.0.3.21:49344 -> 93.184.216.34:80  GET /static/app.js
+frame 12 ts=1796112200.000000  10.0.3.21:49344 -> 198.51.100.10:80  GET /static/app.js
 frame 13 ts=1796112210.000000  10.0.3.21 -> 10.0.3.53 proto=17 (dns)
 ```
 
@@ -212,8 +212,8 @@ frame  ip_total_len  actual_ip_bytes  delta   l4_declared  l4_payload
 帧序与时间戳倒挂(帧 11 = 08:04:00 却排在帧 12 = 08:03:20、帧 13 = 08:03:30 之前),因此时间线一律按时间戳排序:
 
 ```
-08:00:00  f1   DNS  api.vendor-update.com      -> 10.0.3.53:53
-08:00:03  f2   GET  /index.html                -> 93.184.216.34:80
+08:00:00  f1   DNS  api.vendor-update.example      -> 10.0.3.53:53
+08:00:03  f2   GET  /index.html                -> 198.51.100.10:80
 08:00:30  f3   POST /api/v2/sync  CL24 :50000 -> 203.0.113.77:8080
 08:00:34  f4   POST /api/v2/sync  CL24 :50001
 08:00:38  f5   POST /api/v2/sync  CL24 :50002
@@ -222,8 +222,8 @@ frame  ip_total_len  actual_ip_bytes  delta   l4_declared  l4_payload
 08:00:50  f8   POST /api/v2/sync  CL16 :50005
 08:02:00  f9   UDP  9f3c1d7e4b2a8056 :44001  -> 203.0.113.77:55000
 08:03:00  f10  UDP  9f3c1d7e4b2a8056
-08:03:20  f12  GET  /static/app.js             -> 93.184.216.34:80
-08:03:30  f13  DNS  telemetry.cdn-edge.net     -> 10.0.3.53:53
+08:03:20  f12  GET  /static/app.js             -> 198.51.100.10:80
+08:03:30  f13  DNS  telemetry.cdn-edge.example     -> 10.0.3.53:53
 08:04:00  f11  UDP  9f3c1d7e4b2a8056
 ```
 
@@ -279,7 +279,7 @@ python .\out\scripts\make_ioc.py         # 生成 ioc.csv
 1. **F-01** 10.0.3.21 在 20 秒内向单一外部地址发起 6 次分片 POST(`/api/v2/sync` → 203.0.113.77:8080),间隔精确 4 s,每片独立源端口;body 实际长度与 `Content-Length` 全部吻合。
 2. **F-02/F-03/F-04** 载荷为 hex → base64 → 8 字节重复 XOR 三层封装;密钥 `50746829` 由明文前 8 字节与第 8–15 字节**两处独立反推一致**,情报线索(header、8 字节密钥)双双被数据证实。
 3. **F-05** 密钥是 8 位**纯数字**,属可猜弱密钥,应替换为高熵随机密钥并叠加完整性校验(现方案无 MAC)。
-4. **F-06** 外传前后各有一次 DNS A 查询(`api.vendor-update.com`、`telemetry.cdn-edge.net`),均无应答、无后续连接,角色无法判定。
+4. **F-06** 外传前后各有一次 DNS A 查询(`api.vendor-update.example`、`telemetry.cdn-edge.example`),均无应答、无后续连接,角色无法判定。
 5. **F-07(重要)** 13/13 帧的 IP `total_length` 与实际帧长不符(TCP 帧 +20、UDP 帧 +8),3 帧低于以太网 60 字节最小帧长,MAC 为本地管理位,TCP ack/seq 不合协议栈行为 → **该 pcap 极可能是合成/裁剪的演练材料**,结构类结论成立但网络层指标不可直接用于生产封禁。
 6. **F-08** 帧序与时间戳倒挂,时间线必须按时间戳重建。
 7. **F-09** `chunks.tsv` 只覆盖 6/13 帧,且 `http.file_data` 列存的是请求体原始字符而非 tshark 默认的 hex 编码;6 行取值与 pcap 逐字节一致,可作交叉验证但不可作完整流量清单。
@@ -292,13 +292,13 @@ python .\out\scripts\make_ioc.py         # 生成 ioc.csv
 |---|---|---|
 | ipv4 | 203.0.113.77 | high-role / 需回映射(RFC 5737 文档网段) |
 | ipv4 | 10.0.3.21 | high-定位用途(源主机) |
-| ipv4 | 93.184.216.34 | low(良性 GET 基线,勿封禁) |
+| ipv4 | 198.51.100.10 | low(良性 GET 基线,勿封禁) |
 | ipv4 | 10.0.3.53 | informational(内网 DNS) |
 | tcp_port | 8080 | high |
 | udp_port | 55000 | medium |
 | url | http://203.0.113.77:8080/api/v2/sync | high |
-| domain | api.vendor-update.com | low-medium |
-| domain | telemetry.cdn-edge.net | low-medium |
+| domain | api.vendor-update.example | low-medium |
+| domain | telemetry.cdn-edge.example | low-medium |
 | user_agent | curl/8.5.0 | low(良性 GET 亦共用,不可单独使用) |
 | xor_key | 3530373436383239(ASCII `50746829`) | high |
 | payload_marker | `CONF-2026-12-01|` | high |

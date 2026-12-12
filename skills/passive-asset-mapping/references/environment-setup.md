@@ -67,7 +67,7 @@ export SHODAN_BIN=~/.venvs/shodan/bin/shodan
 export PYTHON_BIN=python3
 export RECON_ROOT=~/recon
 # 在仓库根目录执行
-bash skills/passive-asset-mapping/scripts/recon.sh example.edu.cn
+bash skills/passive-asset-mapping/scripts/recon.sh school.example
 ```
 
 例(本机 Windows/Git Bash):
@@ -76,7 +76,7 @@ bash skills/passive-asset-mapping/scripts/recon.sh example.edu.cn
 export SHODAN_BIN="$HOME/.venvs/shodan/Scripts/shodan.exe"
 export PYTHON_BIN="python"            # Windows 上一般没有 python3
 export RECON_ROOT="$HOME/recon"       # 别指向仓库内目录
-bash skills/passive-asset-mapping/scripts/recon.sh example.edu.cn
+bash skills/passive-asset-mapping/scripts/recon.sh school.example
 ```
 
 不设 `RECON_ROOT` 时,产物默认落到**当前工作目录**的 `recon/<目标>/`,与 `SKILL.md` 的约定一致;

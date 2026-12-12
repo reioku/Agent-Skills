@@ -134,6 +134,9 @@ def parse_ip(buf):
             elif nh == 44:
                 return None
             elif nh == 51:
+                # AH 头长度字段在第 2 字节,和上面两个分支一样必须先确认够长再读
+                if p + 2 > len(buf):
+                    return None
                 nh, p = buf[p], p + (buf[p + 1] + 2) * 4
             else:
                 break
@@ -324,6 +327,10 @@ def parse_dns_name(msg, off, depth=0):
         if ln == 0:
             return ".".join(labels), off + 1
         if ln & 0xC0 == 0xC0:
+            # 压缩指针要两个字节;报文在指针中间被截断时停在当前位置,
+            # 不能读 msg[off + 1](那里已经是报文之外,会 IndexError)。
+            if off + 2 > len(msg):
+                return ".".join(labels), off + 1
             ptr = ((ln & 0x3F) << 8) | msg[off + 1]
             sub, _ = parse_dns_name(msg, ptr, depth + 1)
             if sub:
