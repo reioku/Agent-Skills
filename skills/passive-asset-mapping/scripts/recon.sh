@@ -71,6 +71,23 @@ case "$SHODAN" in
 esac
 
 OUT="$ROOT/$DOMAIN"
+
+# 与 gen_report.py 等价的防线:拒绝把第三方资产数据输出到 skill 仓库内部,
+# 否则这些数据可能被 git add 误提交(本脚本最担心的泄露场景)。
+if [ -d "$HERE/../../.." ]; then
+  _REPO="$(cd "$HERE/../../.." && pwd -P)"
+  _OUT_DIR="$(dirname "$OUT")"
+  mkdir -p "$_OUT_DIR" 2>/dev/null
+  _OUT_ABS="$(cd "$_OUT_DIR" 2>/dev/null && pwd -P || echo "$_OUT_DIR")"
+  case "$_OUT_ABS/" in
+    "$_REPO"/*|"$_REPO"/)
+      echo "[错误] 输出目录不能位于 skill 仓库内部: $OUT" >&2
+      echo "       第三方资产数据必须放仓库之外,避免误提交。" >&2
+      exit 3
+      ;;
+  esac
+fi
+
 mkdir -p "$OUT/hosts" || { echo "[错误] 无法创建输出目录: $OUT" >&2; exit 1; }
 cd "$OUT" || exit 1
 
@@ -147,7 +164,9 @@ if [ -n "$SHODAN" ]; then
 
   # ---------- 4. 逐台画像 ----------
   echo "===== [4/8] 逐台主机画像 (host 免费) ====="
-  grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' hosts_raw.txt 2>/dev/null | sort -u > ip_list.txt
+  # 提取 IPv4 并过滤掉每段 >255 的伪 IP(版本号、时间戳等),避免把垃圾当主机查询
+  grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' hosts_raw.txt 2>/dev/null \
+    | awk -F. '$1<=255&&$2<=255&&$3<=255&&$4<=255' | sort -u > ip_list.txt
   if [ -s ip_list.txt ]; then
     while IFS= read -r ip; do
       [ -z "$ip" ] && continue
@@ -215,8 +234,8 @@ echo
 # ---------- 7. 反向解析 ----------
 echo "===== [7/8] PTR 反向解析 ====="
 if [ -s ip_list.txt ]; then
-  # shellcheck disable=SC2046
-  if "$PYTHON" "$DNS_TOOL" ptr $(tr '\n' ' ' < ip_list.txt) >reverse.txt 2>reverse.err; then
+  mapfile -t IPS < ip_list.txt
+  if "$PYTHON" "$DNS_TOOL" ptr "${IPS[@]}" >reverse.txt 2>reverse.err; then
     cat reverse.txt
   else
     note_failure "DNS ptr (见 reverse.err)"; cat reverse.err >&2
