@@ -58,7 +58,7 @@ skill 自带的 `scripts/` 里路径通过环境变量注入,不写死:
 |---|---|---|
 | `SHODAN_BIN` | shodan 可执行文件路径 | `shodan`(走 PATH) |
 | `PYTHON_BIN` | Python 路径 | `python3` |
-| `RECON_ROOT` | 输出根目录 | `./recon` |
+| `RECON_ROOT` | 输出根目录 | `~/.recon`（仓库内路径会被脚本拒绝） |
 
 例(Linux/macOS):
 

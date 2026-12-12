@@ -47,6 +47,12 @@ def read_pcap(path):
     while off + 16 <= n:
         ts_s, ts_f, incl, _orig = struct.unpack(endian + "IIII", data[off:off + 16])
         off += 16
+        # 截断包:incl 超出剩余字节时只取实际存在的数据并停止,不静默产出短包后继续
+        if off + incl > n:
+            pkt = data[off:n]
+            ts = ts_s + (ts_f / 1e9 if nano else ts_f / 1e6)
+            yield ts, linktype, pkt
+            break
         pkt = data[off:off + incl]
         off += incl
         ts = ts_s + (ts_f / 1e9 if nano else ts_f / 1e6)
