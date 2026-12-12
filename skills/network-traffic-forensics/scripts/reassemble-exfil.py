@@ -22,14 +22,28 @@ B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
 
 
 def natural_key(value):
+    """Sort key that mirrors naturalCompare() in the .mjs implementation.
+
+    Numeric runs are zero-padded so plain string comparison reproduces the
+    Node comparator for both numeric and mixed (e.g. "1.bin" vs "part-a.bin")
+    names. Returning mixed int/str elements would raise TypeError on Python 3.
+    """
     parts = re.findall(r"\d+|\D+", str(value))
-    return [int(p) if p.isdigit() else p for p in parts]
+    return [p.zfill(20) if p.isdigit() else p for p in parts]
+
+
+MAX_DECODE_BYTES = 32 * 1024 * 1024  # 所有候选解码结果合计上限
+MAX_CANDIDATES = 512  # 候选数量上限
 
 
 def decode_chain(buf):
-    """Breadth-first decode attempts. Returns list of (label, bytes, depth)."""
+    """Breadth-first decode attempts. Returns list of (label, bytes, depth).
+
+    对不可信输入设总量与数量上限:超过就跳过后续候选,避免解码链把内存放大。
+    """
     out = [("raw", buf, 0)]
-    seen = {buf}
+    seen = {hashlib.sha256(buf).digest()}
+    total = len(buf)
     frontier = [(buf, "raw")]
     for depth in range(1, 4):
         if not frontier:
@@ -52,9 +66,13 @@ def decode_chain(buf):
                 except Exception:
                     pass
             for kind, decoded in tries:
-                if decoded in seen:
+                sig = hashlib.sha256(decoded).digest()
+                if sig in seen:
                     continue
-                seen.add(decoded)
+                if len(out) >= MAX_CANDIDATES or total + len(decoded) > MAX_DECODE_BYTES:
+                    continue
+                seen.add(sig)
+                total += len(decoded)
                 item = (label + "__" + kind, decoded, depth)
                 out.append(item)
                 nxt.append((decoded, item[0]))
@@ -138,7 +156,7 @@ def main(argv=None):
         names = [n for n in os.listdir(args.dir) if os.path.isfile(os.path.join(args.dir, n))]
         if args.ext:
             names = [n for n in names if n.lower().endswith(args.ext.lower())]
-        names.sort(key=natural_key)
+        names.sort(key=natural_key, reverse=(args.sort == "desc"))
         pieces = []
         for n in names:
             with open(os.path.join(args.dir, n), "rb") as fh:

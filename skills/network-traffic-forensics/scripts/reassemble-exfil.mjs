@@ -52,9 +52,13 @@ function naturalCompare(a, b) {
   return 0;
 }
 
+const MAX_DECODE_BYTES = 32 * 1024 * 1024;
+const MAX_CANDIDATES = 512;
+
 function decodeChain(buf) {
   const out = [{ label: "raw", data: buf, depth: 0 }];
   const seen = new Set([buf.toString("base64")]);
+  let total = buf.length;
   let frontier = [out[0]];
   for (let depth = 1; depth <= 3 && frontier.length > 0; depth += 1) {
     const next = [];
@@ -67,7 +71,10 @@ function decodeChain(buf) {
       for (const [kind, data] of tries) {
         const sig = data.toString("base64");
         if (seen.has(sig)) continue;
+        // 与 Python 版保持一致的上限:不可信输入不得把内存放大
+        if (out.length >= MAX_CANDIDATES || total + data.length > MAX_DECODE_BYTES) continue;
         seen.add(sig);
+        total += data.length;
         const item = { label: c.label + "__" + kind, data, depth };
         out.push(item);
         next.push(item);
@@ -137,7 +144,7 @@ if (args.tsv) {
     const st = fs.statSync(path.join(args.dir, f));
     if (!st.isFile()) return false;
     return args.ext ? f.toLowerCase().endsWith(String(args.ext).toLowerCase()) : true;
-  }).sort(naturalCompare);
+  }).sort((a, b) => (args.sort === "desc" ? -naturalCompare(a, b) : naturalCompare(a, b)));
   source = args.dir;
   for (const f of files) pieces.push(fs.readFileSync(path.join(args.dir, f)));
   console.log("source=" + source + " files=" + files.length);

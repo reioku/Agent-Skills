@@ -6,8 +6,10 @@
 # 配置(环境变量,均有默认值):
 #   SHODAN_BIN   shodan 可执行路径   默认 shodan(走 PATH)
 #   PYTHON_BIN   Python 路径         默认 python3
-#   RECON_ROOT   输出根目录          默认 ~/.recon(**不放仓库内**)
+#   RECON_ROOT   输出根目录          默认 $PWD/recon(**不放仓库内**)
 #                **别把输出目录指到仓库内**:recon/ 下是第三方目标的资产数据,误提交等于泄露
+#                默认落在当前工作目录,与 SKILL.md 的「会话内 recon/<目标>/」一致,
+#                也让 workspace-write 沙箱能正常写入;需要长期保存时显式指定 RECON_ROOT。
 #   DNS_TOOL     dns_tool.py 路径    默认本脚本同目录
 #
 # 边界:只查 Shodan 索引 / DNS 解析 / 证书日志,不连目标服务器、不做 TCP/UDP 探测、不验证漏洞。
@@ -42,11 +44,22 @@ valid_domain() {
     ""|.*|-*|*.|*[!A-Za-z0-9.-]*) return 1 ;;
   esac
   [ "${#1}" -le 253 ] || return 1
+  # 按 DNS 标签校验:每段 1-63 字符、首尾不能是连字符(挡掉 a..b 这类无效形态)
+  local _ifs="$IFS" _label
+  IFS=.
+  for _label in $1; do
+    IFS="$_ifs"
+    { [ "${#_label}" -ge 1 ] && [ "${#_label}" -le 63 ]; } || return 1
+    case "$_label" in
+      -*|*-) return 1 ;;
+    esac
+  done
+  IFS="$_ifs"
   return 0
 }
 if ! valid_domain "$DOMAIN"; then
   echo "[错误] 域名不合法: $DOMAIN" >&2
-  echo "       只允许字母、数字、点和连字符,且不能以点或连字符开头/结尾。" >&2
+  echo "       只允许字母、数字、点和连字符;每段 1-63 字符,首尾不能是连字符。" >&2
   exit 2
 fi
 if [ "${#EXTRA_DOMAINS[@]}" -gt 0 ]; then
@@ -60,7 +73,7 @@ fi
 
 SHODAN="${SHODAN_BIN:-shodan}"
 PYTHON="${PYTHON_BIN:-python3}"
-ROOT="${RECON_ROOT:-$HOME/.recon}"
+ROOT="${RECON_ROOT:-$PWD/recon}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DNS_TOOL="${DNS_TOOL:-$HERE/dns_tool.py}"
 
