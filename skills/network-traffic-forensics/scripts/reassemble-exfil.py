@@ -41,8 +41,8 @@ MAX_JOINED_BYTES = 64 * 1024 * 1024  # 重组后载荷总量上限,与 read_pcap
 
 
 def _repo_root():
-    """返回本脚本所在 skill 仓库的根目录绝对路径。"""
-    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+    """返回本脚本所在 skill 仓库的根目录绝对路径(解析符号链接)。"""
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 
 def assert_outside_repo(path):
@@ -50,8 +50,13 @@ def assert_outside_repo(path):
 
     取证产物是明文凭据、外传载荷,落进仓库工作区后一句 git add . 就进历史。
     防线放在代码里,而不是靠"记得不提交"的自律。
+
+    用 realpath 而非 normpath/abspath:后者不解析符号链接。攻击者
+    `ln -s 仓库/out /tmp/link` 再 `--out /tmp/link/plain.bin`,abspath 会得到
+    看似在仓库外的路径,但写文件时 OS 跟随链接,明文实际落进仓库。
+    realpath 会解析已存在的链接组件,从而正确拦截。
     """
-    target = os.path.normpath(os.path.abspath(path))
+    target = os.path.realpath(os.path.abspath(path))
     root = _repo_root()
     try:
         inside = os.path.commonpath([target, root]) == root
@@ -148,8 +153,12 @@ def main(argv=None):
 
     pieces = []
     if args.tsv:
-        with open(args.tsv, "r", encoding="utf-8", errors="replace") as fh:
-            lines = [ln for ln in fh.read().splitlines() if ln.strip() != ""]
+        try:
+            with open(args.tsv, "r", encoding="utf-8", errors="replace") as fh:
+                lines = [ln for ln in fh.read().splitlines() if ln.strip() != ""]
+        except OSError as e:
+            print("error: 无法读取 TSV 文件: %s" % e, file=sys.stderr)
+            return 1
         if not lines:
             print("error: tsv is empty", file=sys.stderr)
             return 1
@@ -185,7 +194,11 @@ def main(argv=None):
         pieces = [v.encode("utf-8") for _, v in rows]
         print("source=%s rows=%d sortedBy=%s:%s" % (args.tsv, len(rows), "numeric" if numeric else "natural", args.key))
     else:
-        names = [n for n in os.listdir(args.dir) if os.path.isfile(os.path.join(args.dir, n))]
+        try:
+            names = [n for n in os.listdir(args.dir) if os.path.isfile(os.path.join(args.dir, n))]
+        except OSError as e:
+            print("error: 无法读取目录: %s" % e, file=sys.stderr)
+            return 1
         if args.ext:
             names = [n for n in names if n.lower().endswith(args.ext.lower())]
         names.sort(key=natural_key, reverse=(args.sort == "desc"))

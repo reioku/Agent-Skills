@@ -6,7 +6,8 @@
 - 符合 SKILL.md「命令含内联 python 被安全策略拦截:把逻辑写成 .py 文件再运行」的自订规则;
 - os.path.normpath 只做纯字符串折叠(./ 与 ../),**不解析符号链接**。若 RECON_ROOT
   被设成指向仓库内部的符号链接,normpath 会放行,数据实际写进仓库。realpath 会先解析
-  链接再折叠,与 gen_report.py 的 os.path.commonpath 防线(后者基于真实路径)强度一致。
+  链接再折叠。gen_report.py 与取证脚本(xor-decrypt / reassemble-exfil)的写入防线
+  也都用 realpath,强度一致——任何一处用 normpath 都会成为符号链接绕过的缺口。
 
 用法:
   python3 normpath_real.py <路径>       # 成功:stdout 打印归一化绝对路径,exit 0

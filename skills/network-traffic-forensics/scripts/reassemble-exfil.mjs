@@ -100,9 +100,23 @@ function preview(buf) {
 function assertOutsideRepo(target) {
   // 拒绝把重组/解码产物写到 skill 仓库内部,防止明文载荷被 git add 误提交。
   // .mjs 是 ES module,没有 __dirname,用 import.meta.url 推导脚本所在目录。
+  // 用 realpathSync 解析符号链接:path.resolve 只折叠 ./ 与 ../,不解析链接,
+  // ln -s 指向仓库内部的目录可绕过 resolve 防线。
+  // 注意:输出文件可能尚不存在,realpathSync 对不存在的路径抛 ENOENT,
+  // 所以先解析「已存在的父目录」,再拼回文件名。
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const root = path.resolve(here, "..", "..", "..");
-  const rel = path.relative(root, path.resolve(target));
+  const root = fs.realpathSync(path.resolve(here, "..", "..", ".."));
+  const abs = path.resolve(target);
+  const dir = path.dirname(abs);
+  const base = path.basename(abs);
+  let resolved;
+  try {
+    resolved = path.join(fs.realpathSync(dir), base);
+  } catch (e) {
+    // 父目录也不存在:此时无法构成「指向仓库内」的链接,放行。
+    resolved = abs;
+  }
+  const rel = path.relative(root, resolved);
   if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
     console.error("拒绝:输出不能落在 skill 仓库内部: " + target);
     console.error("取证产物是明文凭据/载荷,必须放仓库之外,避免误提交进 git 历史。");
@@ -129,7 +143,13 @@ if (args.help || (!args.tsv && !args.dir)) {
 const pieces = [];
 let source = "";
 if (args.tsv) {
-  const raw = fs.readFileSync(args.tsv, "utf8");
+  let raw;
+  try {
+    raw = fs.readFileSync(args.tsv, "utf8");
+  } catch (e) {
+    console.error("error: 无法读取 TSV 文件: " + e.message);
+    process.exit(1);
+  }
   const rawLines = raw.split(/\r?\n/).filter((l) => l.length > 0);
   let header = null;
   let body = rawLines;
@@ -160,11 +180,17 @@ if (args.tsv) {
   for (const r of rows) pieces.push(Buffer.from(r.value, "utf8"));
   console.log("source=" + source + " rows=" + rows.length + " sortedBy=" + (allNumeric ? "numeric" : "natural") + ":" + args.key);
 } else {
-  const files = fs.readdirSync(args.dir).filter((f) => {
-    const st = fs.statSync(path.join(args.dir, f));
-    if (!st.isFile()) return false;
-    return args.ext ? f.toLowerCase().endsWith(String(args.ext).toLowerCase()) : true;
-  }).sort((a, b) => (args.sort === "desc" ? -naturalCompare(a, b) : naturalCompare(a, b)));
+  let files;
+  try {
+    files = fs.readdirSync(args.dir).filter((f) => {
+      const st = fs.statSync(path.join(args.dir, f));
+      if (!st.isFile()) return false;
+      return args.ext ? f.toLowerCase().endsWith(String(args.ext).toLowerCase()) : true;
+    }).sort((a, b) => (args.sort === "desc" ? -naturalCompare(a, b) : naturalCompare(a, b)));
+  } catch (e) {
+    console.error("error: 无法读取目录: " + e.message);
+    process.exit(1);
+  }
   source = args.dir;
   for (const f of files) pieces.push(fs.readFileSync(path.join(args.dir, f)));
   console.log("source=" + source + " files=" + files.length);

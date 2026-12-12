@@ -33,7 +33,7 @@ Address:  203.0.113.53
 # 解析指定子域(裸词自动补全域名)
 python dns_tool.py resolve school.example www mail oa jwxt1
 
-# 170 词高校系统名字典查询(主动 DNS 查询,授权范围内再做)
+# 170 词高校系统名字典查询(去重后 169 词,主动 DNS 查询,授权范围内再做)
 python dns_tool.py scan school.example
 
 # 根域全类型记录 A/AAAA/NS/MX/SOA/TXT/CAA + DMARC
