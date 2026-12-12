@@ -46,9 +46,25 @@ function preview(buf) {
 
 function assertOutsideRepo(target) {
   // 拒绝把解密产物写到 skill 仓库内部,防止明文凭据被 git add 误提交。
+  // 用 realpathSync 解析符号链接:path.resolve 只折叠 ./ 与 ../,不解析链接。
+  // 攻击者 ln -s 仓库/out /tmp/link 再 --out /tmp/link/plain.bin,resolve 会
+  // 得到看似在仓库外的路径,但写文件时 OS 跟随链接,明文实际落进仓库。
+  // 注意:输出文件可能尚不存在,realpathSync 对不存在的路径抛 ENOENT,
+  // 所以先解析「已存在的父目录」,再拼回文件名。
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const root = path.resolve(here, "..", "..", "..");
-  const rel = path.relative(root, path.resolve(target));
+  const root = fs.realpathSync(path.resolve(here, "..", "..", ".."));
+  const abs = path.resolve(target);
+  const dir = path.dirname(abs);
+  const base = path.basename(abs);
+  let resolved;
+  try {
+    resolved = path.join(fs.realpathSync(dir), base);
+  } catch (e) {
+    // 父目录也不存在(如新目录):此时无法构成「指向仓库内」的链接,放行。
+    // 真正的链接绕过必须父目录已存在,realpath 才能解析。
+    resolved = abs;
+  }
+  const rel = path.relative(root, resolved);
   if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
     console.error("拒绝:输出不能落在 skill 仓库内部: " + target);
     console.error("解密产物是明文凭据,必须放仓库之外,避免误提交进 git 历史。");
@@ -70,16 +86,34 @@ if (args.help || !args.cipher) {
 }
 
 let plain = Buffer.alloc(0);
-if (args.knownPlaintextFile) plain = fs.readFileSync(args.knownPlaintextFile);
-else if (args.knownPlaintextHex) plain = Buffer.from(String(args.knownPlaintextHex).replace(/\s+/g, ""), "hex");
-else if (args.knownPlaintext !== undefined) plain = Buffer.from(String(args.knownPlaintext), "utf8");
+try {
+  if (args.knownPlaintextFile) plain = fs.readFileSync(args.knownPlaintextFile);
+  else if (args.knownPlaintextHex) {
+    const hex = String(args.knownPlaintextHex).replace(/\s+/g, "");
+    if (!/^[0-9a-fA-F]*$/.test(hex) || hex.length % 2 !== 0) {
+      console.error("error: --known-plaintext-hex 不是合法十六进制: " + args.knownPlaintextHex);
+      process.exit(1);
+    }
+    plain = Buffer.from(hex, "hex");
+  }
+  else if (args.knownPlaintext !== undefined) plain = Buffer.from(String(args.knownPlaintext), "utf8");
+} catch (e) {
+  console.error("error: 无法读取已知明文文件: " + e.message);
+  process.exit(1);
+}
 
 if (plain.length === 0) {
   console.error("Known plaintext is empty; cannot derive a key");
   process.exit(1);
 }
 
-const cipher = fs.readFileSync(args.cipher);
+let cipher;
+try {
+  cipher = fs.readFileSync(args.cipher);
+} catch (e) {
+  console.error("error: 无法读取密文文件: " + e.message);
+  process.exit(1);
+}
 if (cipher.length === 0) { console.error("Ciphertext is empty"); process.exit(1); }
 
 function deriveKey(keyLen) {

@@ -1,0 +1,14 @@
+# CODEOWNERS：指定各目录的默认评审人，确保安全相关的改动有人把关。
+# 语法：<路径模式>  <@用户名或团队>，最后一个匹配的模式生效。
+
+# 根级与安全相关文件：维护者必须评审
+*                       @reioku
+
+# 安全策略与 CI（供应链/最小权限相关）改动需重点评审
+/SECURITY.md            @reioku
+/.github/               @reioku
+
+# 脚本与库（含所有双实现、防线、资源上限逻辑）
+/skills/                @reioku
+/libs/                  @reioku
+/tests/                 @reioku

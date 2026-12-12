@@ -33,12 +33,18 @@ def preview(buf, limit=240):
 
 
 def _repo_root():
-    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 
 def assert_outside_repo(path):
-    """拒绝把解密产物写到 skill 仓库内部,防止明文凭据被 git add 误提交。"""
-    target = os.path.normpath(os.path.abspath(path))
+    """拒绝把解密产物写到 skill 仓库内部,防止明文凭据被 git add 误提交。
+
+    用 realpath 而非 normpath/abspath:后者只做字符串折叠,不解析符号链接。
+    若攻击者 `ln -s 仓库/out /tmp/link` 再 `--out /tmp/link/plain.bin`,
+    abspath 会得到 /tmp/link/plain.bin(看似在仓库外),但写文件时 OS 跟随链接,
+    明文实际落进仓库。realpath 会解析已存在的链接组件,从而正确拦截。
+    """
+    target = os.path.realpath(os.path.abspath(path))
     root = _repo_root()
     try:
         inside = os.path.commonpath([target, root]) == root
@@ -80,20 +86,31 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     plain = b""
-    if args.known_plaintext_file:
-        with open(args.known_plaintext_file, "rb") as fh:
-            plain = fh.read()
-    elif args.known_plaintext_hex:
-        plain = bytes.fromhex(re.sub(r"\s+", "", args.known_plaintext_hex))
-    elif args.known_plaintext is not None:
-        plain = args.known_plaintext.encode("utf-8")
+    try:
+        if args.known_plaintext_file:
+            with open(args.known_plaintext_file, "rb") as fh:
+                plain = fh.read()
+        elif args.known_plaintext_hex:
+            plain = bytes.fromhex(re.sub(r"\s+", "", args.known_plaintext_hex))
+        elif args.known_plaintext is not None:
+            plain = args.known_plaintext.encode("utf-8")
+    except ValueError as e:
+        print("error: --known-plaintext-hex 不是合法十六进制: %s" % e, file=sys.stderr)
+        return 1
+    except OSError as e:
+        print("error: 无法读取已知明文文件: %s" % e, file=sys.stderr)
+        return 1
 
     if not plain:
         print("error: known plaintext is empty; cannot derive a key", file=sys.stderr)
         return 1
 
-    with open(args.cipher, "rb") as fh:
-        cipher = fh.read()
+    try:
+        with open(args.cipher, "rb") as fh:
+            cipher = fh.read()
+    except OSError as e:
+        print("error: 无法读取密文文件: %s" % e, file=sys.stderr)
+        return 1
     if not cipher:
         print("error: ciphertext is empty", file=sys.stderr)
         return 1

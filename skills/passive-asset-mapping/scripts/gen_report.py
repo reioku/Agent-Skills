@@ -37,13 +37,14 @@ if (not DOMAIN_RE.match(DOMAIN) or "/" in DOMAIN or "\\" in DOMAIN
     sys.exit(2)
 
 _DEFAULT_ROOT = os.environ.get("RECON_ROOT") or os.path.join(os.getcwd(), "recon")
-OUT = os.path.normpath(
+OUT = os.path.realpath(
     sys.argv[2] if len(sys.argv) > 2 else os.path.join(_DEFAULT_ROOT, DOMAIN)
 )
 
 # 显式输出目录也必须校验:规范化后拒绝任何指向仓库内部的路径,
 # 防止第三方资产数据被 git add 误提交。
-_REPO_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+# 用 realpath 而非 normpath:后者不解析符号链接,ln -s 指向仓库的目录可绕过。
+_REPO_ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 try:
     _inside_repo = os.path.commonpath([OUT, _REPO_ROOT]) == _REPO_ROOT
 except ValueError:  # Windows 上 OUT 与仓库在不同盘符
@@ -100,8 +101,13 @@ def clean_lines(text, max_lines=None):
 # 第三方数据(Shodan http.title / DNS TXT / 证书 SAN 等)会原样进报告。
 # 这些字符串是目标侧可控的,可能含 ```、控制字符或超长内容,直接塞进代码围栏会被
 # 提前闭合围栏、把后续文字顶到正文层,成为间接提示注入的载体。
-# 这里统一做三件事:剥控制字符、截断、换成不可碰撞的围栏。
-_FENCE = "~~~~"  # 四个波浪号围栏:目标数据里的 ``` 或 ~~~ 都无法闭合它
+# 这里统一做三件事:剥控制字符、截断、换成「不可碰撞」的围栏。
+#
+# 围栏为什么必须动态:固定长度的围栏不存在「不可碰撞」。只要围栏是定长,
+# 目标数据里就能塞一条同长的波浪号/反引号 run,把围栏提前闭合。正确做法是
+# 先扫正文里最长的连续 `~` 与 ``` run,围栏长度取「最长 run + 1」,
+# 这样正文里任何 run 都短于围栏,无法闭合它。
+_BASE_FENCE = 4  # 围栏最短 4 个字符
 _MAX_CELL = 2000  # 单段第三方数据的字符上限,防超长内容挤占报告与上下文
 
 
@@ -111,13 +117,23 @@ def strip_ctl(s):
     return "".join(ch for ch in s if ch in "\n\t" or (ord(ch) >= 32 and ord(ch) != 127))
 
 
+def _fence_len(body):
+    """按正文最长连续 `~`/`` ` `` run 动态计算围栏长度:最长 run + 1,至少 4。"""
+    longest = max(
+        (len(m) for m in re.findall(r"~+|`+", body)),
+        default=0,
+    )
+    return max(_BASE_FENCE, longest + 1)
+
+
 def fence(text, max_lines=None, max_chars=_MAX_CELL):
     """把第三方数据包进不可碰撞的围栏,剥控制字符并截断。"""
     body = "\n".join(clean_lines(text, max_lines))
     body = strip_ctl(body)
     if len(body) > max_chars:
         body = body[:max_chars] + "\n[已截断,原始长度 %d 字符]" % len(text)
-    return _FENCE + "\n" + body + "\n" + _FENCE
+    bar = "~" * _fence_len(body)
+    return bar + "\n" + body + "\n" + bar
 
 
 L = []

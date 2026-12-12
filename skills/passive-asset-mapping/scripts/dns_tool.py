@@ -4,7 +4,7 @@
 
 子命令：
   resolve   <域名> [子域...]   解析 A/AAAA，裸词自动补全目标域名
-  scan      <域名>            170 词字典批量子域查询
+  scan      <域名>            170 词字典批量子域查询(去重后实际发 169 个)
   baseline  <域名...>         根域全类型记录 (A/AAAA/NS/MX/SOA/TXT/CAA + DMARC)
   ptr       <IP...>           反向解析 PTR
   reverse   <IP...>           ptr 的别名
@@ -30,6 +30,11 @@ NSLOOKUP = shutil.which("nslookup")
 # - IP:交给标准库 ipaddress 判定。手写正则会放过 "aaaa:bbbb" 这种
 #   纯十六进制无冒号的串(看着像 IPv6,其实不是),标准库不会。
 LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+# DNS 记录名(如 _dmarc、_acme-challenge、_domainkey、_sip._tcp)允许以
+# 下划线开头的 label;否则 DMARC/DKIM/SRV 这类查询名会被当非法直接不发,
+# 造成「发布了严格 DMARC 的域名被写成没有 DMARC」的结论级错误。
+# 仍然拒绝以连字符开头的 label(那是 nslookup 的选项注入面)。
+RECORD_LABEL_RE = re.compile(r"^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$")
 IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")  # 只用来识别"看起来像 IP"的输入
 
 IP_RE = re.compile(
@@ -82,6 +87,17 @@ def valid_domain(value):
     return all(LABEL_RE.match(label) for label in value.split("."))
 
 
+def valid_record_name(value):
+    """校验 DNS 记录名(可含 _ 开头的 label):用于 DMARC/DKIM/SRV 等查询名。
+
+    与 valid_domain 的区别只在 label 首字符:允许下划线(_dmarc、_sip._tcp),
+    仍拒绝连字符开头(那是 nslookup 的选项注入面)。
+    """
+    if not value or len(value) > 253 or value.startswith(".") or value.endswith("."):
+        return False
+    return all(RECORD_LABEL_RE.match(label) for label in value.split("."))
+
+
 def _valid_ip(value):
     """标准库判定 IPv4/IPv6:比手写正则严格(会拒掉 aaaa:bbbb、999.0.0.1)。"""
     try:
@@ -106,10 +122,16 @@ def check_target(value):
     return True
 
 
-def nslookup(name, rtype=None, timeout=10):
+def nslookup(name, rtype=None, timeout=10, is_record_name=False):
     """返回解码后的行列表。缺工具或调用异常时返回 None(而非空列表),
-    以便上层区分「环境不可用」与「查询成功但无记录」。"""
-    if not check_target(name):
+    以便上层区分「环境不可用」与「查询成功但无记录」。
+
+    is_record_name=True 时按 DNS 记录名(允许 _ 开头 label,如 _dmarc)校验。
+    """
+    if is_record_name:
+        if not valid_record_name(name):
+            return []
+    elif not check_target(name):
         return []
     if not NSLOOKUP:
         print("[错误] 找不到 nslookup,请先安装 DNS 工具(dnsutils / bind-utils)", file=sys.stderr)
@@ -123,12 +145,33 @@ def nslookup(name, rtype=None, timeout=10):
     except Exception as e:
         print("[错误] nslookup 调用失败: %s" % e, file=sys.stderr)
         return None
-    # returncode != 0(SERVFAIL/被拒/NXDOMAIN 之外的服务端错误)时同样视为失败,
-    # 否则上层把「查询失败」与「真零命中」混为一谈,与返回 None 的语义相悖。
+    out = decode_output(proc.stdout).replace("\r", "")
     if proc.returncode != 0:
+        # BIND 的 nslookup 在名字不存在(NXDOMAIN)时返回 1,那是正常结果,
+        # 不是环境故障。区分「真失败」与「NXDOMAIN 零命中」:
+        # 输出里出现 NXDOMAIN / can't find / Non-existent 时,按空结果返回 []。
+        if _looks_like_nxdomain(out):
+            return out.split("\n")
+        # 既非零退出、又不像 NXDOMAIN(SERVFAIL / 权限拒绝 / 工具崩溃)才判失败。
         print("[错误] nslookup 返回非零 %d: %s" % (proc.returncode, name), file=sys.stderr)
         return None
-    return decode_output(proc.stdout).replace("\r", "").split("\n")
+    return out.split("\n")
+
+
+def _looks_like_nxdomain(out):
+    """判定 nslookup 非零退出是否只是「名字不存在」而非环境/服务端故障。"""
+    low = out.lower()
+    markers = (
+        "nxdomain",
+        "can't find",
+        "cannot find",
+        "non-existent domain",
+        "nonexistent domain",
+        "no answer",
+        "server can't find",
+        "** server can't find",
+    )
+    return any(m in low for m in markers)
 
 
 def answers(lines):
@@ -240,7 +283,7 @@ def cmd_baseline(domains):
                     print("  " + r)
                 if not res:
                     print("  (空/被CNAME遮蔽/不支持)")
-        lines = nslookup("_dmarc." + d, "TXT")
+        lines = nslookup("_dmarc." + d, "TXT", is_record_name=True)
         print("--- DMARC %s ---" % d)
         if lines is None:
             failed += 1
